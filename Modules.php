@@ -47,6 +47,7 @@ if (isset($_REQUEST['year_id']))
 $url = validateQueryString(curPageURL());
 if ($url === FALSE) {
     header('Location: index.php');
+    exit;
 }
 if ($_REQUEST['modname'] == 'grades/Assignments.php' && $_REQUEST['assignment_id'] != '' && isset($_REQUEST['tables'][$_REQUEST['assignment_id']]['DESCRIPTION'])) {
     $_SESSION['ASSIGNMENT_DESCRIPTION'] = $_REQUEST['tables'][$_REQUEST['assignment_id']]['DESCRIPTION'];
