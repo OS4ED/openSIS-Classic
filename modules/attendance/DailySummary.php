@@ -27,6 +27,14 @@
 #
 #***************************************************************************************
 include('../../RedirectModulesInc.php');
+/*
+ * SECURITY FIX:
+ * Daily Summary is read-only for all profiles.
+ */
+if (isset($_REQUEST['attendance'])) {
+    http_response_code(403);
+    exit('Attendance modifications are not permitted.');
+}
 DrawBC(""._attendance." > " . ProgramTitle());
 //////////////////////////////For new date picker///////////////////////////////////////////////////////
 if ($_REQUEST['day_start'] && $_REQUEST['month_start'] && $_REQUEST['year_start']) {
@@ -43,8 +51,41 @@ if ($_REQUEST['day_end'] && $_REQUEST['month_end'] && $_REQUEST['year_end']) {
 }
 DrawBC(""._attendance." > " . ProgramTitle());
 ####################
-$selectedStudentId = isset($_REQUEST['student_id']) ? $_REQUEST['student_id'] : UserStudentID();
-if (isset($_REQUEST['student_id']) || UserStudentID()) {
+// $selectedStudentId = isset($_REQUEST['student_id']) ? $_REQUEST['student_id'] : UserStudentID();
+
+// Student ID is optional when displaying the student list.
+$selectedStudentId = null;
+
+if (isset($_REQUEST['student_id']) && $_REQUEST['student_id'] !== '') {
+
+    // A student ID was explicitly provided.
+    $selectedStudentId = filter_var(
+        $_REQUEST['student_id'],
+        FILTER_VALIDATE_INT,
+        ['options' => ['min_range' => 1]]
+    );
+
+    if ($selectedStudentId === false) {
+        http_response_code(400);
+        exit('Invalid student ID.');
+        }
+
+} elseif (UserStudentID()) {
+
+    // Use the currently selected student.
+    $selectedStudentId = filter_var(
+        UserStudentID(),
+        FILTER_VALIDATE_INT,
+        ['options' => ['min_range' => 1]]
+    );
+
+    if ($selectedStudentId === false) {
+        http_response_code(400);
+        exit('Invalid student ID.');
+    }
+}
+
+if ($selectedStudentId !== null) {
     $RET = DBGet(DBQuery('SELECT FIRST_NAME,LAST_NAME,MIDDLE_NAME,NAME_SUFFIX,SCHOOL_ID FROM students,student_enrollment WHERE students.STUDENT_ID=\'' . $selectedStudentId . '\' AND student_enrollment.STUDENT_ID = students.STUDENT_ID '));
     $count_student_RET = DBGet(DBQuery('SELECT COUNT(*) AS NUM FROM students'));
     if ($count_student_RET[1]['NUM'] > 1) {
@@ -54,22 +95,23 @@ if (isset($_REQUEST['student_id']) || UserStudentID()) {
     }
 }
 ####################
-if ($_REQUEST['attendance'] && ($_POST['attendance'] || $_REQUEST['ajax']) && AllowEdit()) {
-    foreach ($_REQUEST['attendance'] as $student_id => $values) {
-        foreach ($values as $school_date => $columns) {
-            $sql = 'UPDATE attendance_period SET ADMIN=\'Y\',';
-            foreach ($columns as $column => $value)
-                $sql .= $column . "='" . str_replace("\'", "''", $value) . "',";
+// if ($_REQUEST['attendance'] && ($_POST['attendance'] || $_REQUEST['ajax']) && AllowEdit()) {
+//     foreach ($_REQUEST['attendance'] as $student_id => $values) {
+//         foreach ($values as $school_date => $columns) {
+//             $sql = 'UPDATE attendance_period SET ADMIN=\'Y\',';
+//             foreach ($columns as $column => $value)
+//                 $sql .= $column . "='" . str_replace("\'", "''", $value) . "',";
 
-            $sql = substr($sql, 0, -1) . ' WHERE SCHOOL_DATE=\'' . date('Y-m-d', strtotime($school_date)) . '\' AND PERIOD_ID=\'' . optional_param('period_id', '', PARAM_SPCL) . '\' AND STUDENT_ID=\'' . $student_id . '\'';
-            DBQuery($sql);
-            UpdateAttendanceDaily($student_id, $school_date);
-        }
-    }
+//             $sql = substr($sql, 0, -1) . ' WHERE SCHOOL_DATE=\'' . date('Y-m-d', strtotime($school_date)) . '\' AND PERIOD_ID=\'' . optional_param('period_id', '', PARAM_SPCL) . '\' AND STUDENT_ID=\'' . $student_id . '\'';
+//             DBQuery($sql);
+//             UpdateAttendanceDaily($student_id, $school_date);
+//         }
+//     }
 
-    $current_RET = DBGet(DBQuery('SELECT ATTENDANCE_TEACHER_CODE,ATTENDANCE_CODE,ATTENDANCE_REASON,STUDENT_ID,ADMIN,COURSE_PERIOD_ID FROM attendance_period WHERE SCHOOL_DATE=\'' . date('Y-m-d', strtotime($date)) . '\''), array(), array('STUDENT_ID', 'COURSE_PERIOD_ID'));
-    unset($_REQUEST['attendance']);
-}
+//     $current_RET = DBGet(DBQuery('SELECT ATTENDANCE_TEACHER_CODE,ATTENDANCE_CODE,ATTENDANCE_REASON,STUDENT_ID,ADMIN,COURSE_PERIOD_ID FROM attendance_period WHERE SCHOOL_DATE=\'' . date('Y-m-d', strtotime($date)) . '\''), array(), array('STUDENT_ID', 'COURSE_PERIOD_ID'));
+//     unset($_REQUEST['attendance']);
+// }
+
 
 $PHP_tmp_SELF = PreparePHP_SELF();
 //echo "<FORM class=\"form-horizontal\" action=$PHP_tmp_SELF method=POST>";
@@ -214,10 +256,11 @@ if (UserStudentID() || $_REQUEST['student_id'] || User('PROFILE') == 'parent') {
 
         $RET = DBGet(DBQuery($sql), array(), array('STUDENT_ID', 'SHORT_DATE'));
     } else {
+        $period_id_filter = (int)($_REQUEST['period_id'] ?? 0);
         if ($_REQUEST['myclasses'] != '') {
-            $sql = 'SELECT ap.ATTENDANCE_CODE,ap.STUDENT_ID,ap.SCHOOL_DATE,CONCAT(\'_\',DATE_FORMAT(ap.SCHOOL_DATE,\'%Y%m%d\')) AS SHORT_DATE FROM attendance_period ap,student_enrollment ssm,students s,course_periods cp WHERE ap.COURSE_PERIOD_ID=cp.COURSE_PERIOD_ID AND s.STUDENT_ID=ssm.STUDENT_ID AND ap.STUDENT_ID=ssm.STUDENT_ID AND ' . (($_REQUEST['myclasses'] == 'my_classes') ? '(cp.TEACHER_ID=\'' . User('STAFF_ID') . '\' OR cp.SECONDARY_TEACHER_ID=\'' . User('STAFF_ID') . '\')' : 'cp.COURSE_PERIOD_ID=\'' . UserCoursePeriod() . '\'') . ' AND ap.PERIOD_ID=\'' . $_REQUEST['period_id'] . '\' AND ap.SCHOOL_DATE BETWEEN \'' . date('Y-m-d', strtotime($start_date)) . '\' AND \'' . date('Y-m-d', strtotime($end_date)) . '\'';
+            $sql = 'SELECT ap.ATTENDANCE_CODE,ap.STUDENT_ID,ap.SCHOOL_DATE,CONCAT(\'_\',DATE_FORMAT(ap.SCHOOL_DATE,\'%Y%m%d\')) AS SHORT_DATE FROM attendance_period ap,student_enrollment ssm,students s,course_periods cp WHERE ap.COURSE_PERIOD_ID=cp.COURSE_PERIOD_ID AND s.STUDENT_ID=ssm.STUDENT_ID AND ap.STUDENT_ID=ssm.STUDENT_ID AND ' . (($_REQUEST['myclasses'] == 'my_classes') ? '(cp.TEACHER_ID=\'' . User('STAFF_ID') . '\' OR cp.SECONDARY_TEACHER_ID=\'' . User('STAFF_ID') . '\')' : 'cp.COURSE_PERIOD_ID=\'' . UserCoursePeriod() . '\'') . ' AND ap.PERIOD_ID=\'' . $period_id_filter . '\' AND ap.SCHOOL_DATE BETWEEN \'' . date('Y-m-d', strtotime($start_date)) . '\' AND \'' . date('Y-m-d', strtotime($end_date)) . '\'';
         } else {
-            $sql = 'SELECT ap.ATTENDANCE_CODE,ap.STUDENT_ID,ap.SCHOOL_DATE,CONCAT(\'_\',DATE_FORMAT(ap.SCHOOL_DATE,\'%Y%m%d\')) AS SHORT_DATE FROM attendance_period ap,student_enrollment ssm,students s WHERE s.STUDENT_ID=ssm.STUDENT_ID AND ap.STUDENT_ID=ssm.STUDENT_ID AND ap.SCHOOL_DATE BETWEEN \'' . date('Y-m-d', strtotime($start_date)) . '\' AND \'' . date('Y-m-d', strtotime($end_date)) . '\' AND ap.PERIOD_ID=\'' . $_REQUEST['period_id'] . '\'';
+            $sql = 'SELECT ap.ATTENDANCE_CODE,ap.STUDENT_ID,ap.SCHOOL_DATE,CONCAT(\'_\',DATE_FORMAT(ap.SCHOOL_DATE,\'%Y%m%d\')) AS SHORT_DATE FROM attendance_period ap,student_enrollment ssm,students s WHERE s.STUDENT_ID=ssm.STUDENT_ID AND ap.STUDENT_ID=ssm.STUDENT_ID AND ap.SCHOOL_DATE BETWEEN \'' . date('Y-m-d', strtotime($start_date)) . '\' AND \'' . date('Y-m-d', strtotime($end_date)) . '\' AND ap.PERIOD_ID=\'' . $period_id_filter . '\'';
         }
         if ($_REQUEST['include_inactive'] != 'Y') {
             $sql .= ' AND ((\'' . date('Y-m-d', strtotime(DBDate())) . '\' BETWEEN ssm.START_DATE AND ssm.END_DATE OR ssm.END_DATE IS NULL) AND \'' . DBDate() . '\'>=ssm.START_DATE) ';
@@ -229,7 +272,7 @@ if (UserStudentID() || $_REQUEST['student_id'] || User('PROFILE') == 'parent') {
 //        if()
 //            print_r($_REQUEST);
             if($_REQUEST['stuid']!=''){
-                $sql .= ' AND ssm.STUDENT_ID=\'' . $_REQUEST['stuid'] . '\' ';
+                $sql .= ' AND ssm.STUDENT_ID=\'' . (int)$_REQUEST['stuid'] . '\' ';
             }
 //            echo $sql;
 // TODO Do not Delete       $sql = appendSQL($sql,$tmp_extra=array('NoSearchTerms'=>true)); // extra must be lvalue
@@ -345,17 +388,37 @@ function _makePeriodColor($name, $state_code, $default_code) {
     }
 }
 
-function makeCodePulldown($value, $student_id, $date) {
-    global $THIS_RET, $attendance_codes, $_openSIS;
+// function makeCodePulldown($value, $student_id, $date) {
+//     global $THIS_RET, $attendance_codes, $_openSIS;
 
-    $date = substr($date, 1, 4) . '-' . substr($date, 5, 2) . '-' . substr($date, 7);
+//     $date = substr($date, 1, 4) . '-' . substr($date, 5, 2) . '-' . substr($date, 7);
 
-    if (!$_openSIS['code_options']) {
-        foreach ($attendance_codes as $id => $code)
-            $_openSIS['code_options'][$id] = ($code[1]['SHORT_NAME'] == '' ? $code[1]['TITLE'] : $code[1]['SHORT_NAME']);
+//     if (!$_openSIS['code_options']) {
+//         foreach ($attendance_codes as $id => $code)
+//             $_openSIS['code_options'][$id] = ($code[1]['SHORT_NAME'] == '' ? $code[1]['TITLE'] : $code[1]['SHORT_NAME']);
+//     }
+
+//     return SelectInput($value, 'attendance[' . $student_id . '][' . $date . '][ATTENDANCE_CODE]', '', $_openSIS['code_options']);
+// }
+
+
+function makeCodePulldown($value, $student_id, $date)
+{
+    global $attendance_codes;
+
+    // Display the attendance code without an editable dropdown.
+    $code = $attendance_codes[$value][1] ?? array();
+
+    $label = $code['SHORT_NAME'] ?? '';
+
+    if ($label === '') {
+        $label = $code['TITLE'] ?? '';
     }
 
-    return SelectInput($value, 'attendance[' . $student_id . '][' . $date . '][ATTENDANCE_CODE]', '', $_openSIS['code_options']);
+    return htmlspecialchars(
+        (string) $label,
+        ENT_QUOTES,
+        'UTF-8'
+    );
 }
-
 ?>

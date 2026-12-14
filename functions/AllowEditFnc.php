@@ -63,7 +63,7 @@ function AllowEdit($modname = false)
             elseif ($modname == 'schoolsetup/Calendar.php')
                 return true;
             elseif ($modname == 'attendance/DailySummary.php')
-                return true;
+                return false;
             elseif ($modname == 'scheduling/ViewSchedule.php')
                 return true;
             elseif ($modname == 'messaging/Group.php')
@@ -80,7 +80,7 @@ function AllowEdit($modname = false)
             elseif ($modname == 'scheduling/ViewSchedule.php')
                 return true;
             elseif ($modname == 'attendance/DailySummary.php')
-                return true;
+                return false;
             elseif ($modname == 'schoolsetup/Calendar.php')
                 return true;
             elseif ($modname == 'scheduling/PrintSchedules.php')
