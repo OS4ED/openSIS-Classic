@@ -61,6 +61,9 @@
                             $mysql_database = $_SESSION['db'];
                             $dbUser = $_SESSION['username'];
                             $dbPass = $_SESSION['password'];
+                            // The upgrade steps below rely on a failed query returning false: most ALTERs are
+                            // best-effort on purpose, and the rest report through "or die". PHP 8.1+ throws instead.
+                            mysqli_report(MYSQLI_REPORT_OFF);
                             $dbconn = new mysqli($_SESSION['server'], $_SESSION['username'], $_SESSION['password'], $mysql_database, $_SESSION['port']);
 
                             if ($dbconn->connect_errno != 0)
@@ -761,7 +764,7 @@
                                 header('Location: Step5.php');
                                 // $_SESSION['mod'] = 'upgrade';
                                 exit;
-                            } else if ($v == '7.4' || $v == '7.5' || $v == '7.6' || $v == '8.0') {
+                            } else if ($v == '7.4' || $v == '7.5' || $v == '7.6' || $v == '8.0' || $v == '9.0' || $v == '9.1' || $v == '9.2') {
                                 $dbconn->query('TRUNCATE app');
                                 $app_insert = "INSERT INTO `app` (`name`, `value`) VALUES
                                         ('version', '9.3'),
@@ -899,6 +902,15 @@
                                 exit;
                             }
 
+
+                            // Everything below drops the tables it does not recognise before it checks the version, so a
+                            // version the legacy rebuild cannot handle has to be turned away here, while the data is intact.
+                            if ($v != '5.3' && $v != '5.4') {
+                                $legacy_check = $dbconn->query("SELECT name FROM app WHERE value='4.6' OR value='4.7' OR value LIKE '4.8%' OR value='4.9' OR value='5.0' OR value='5.1' OR value='5.2' OR value='5.3'") or die('<i class="fa fa-exclamation-triangle fa-3x text-danger"></i><h2>' . $dbconn->error . ' error at 3</h2><br/><a href="Step0.php" class="btn btn-danger"><i class="fa fa-refresh"></i> Start Again</a>');
+                                if (!$legacy_check->fetch_assoc()) {
+                                    die('<i class="fa fa-exclamation-triangle fa-3x text-danger"></i><h2>This database reports openSIS version ' . htmlspecialchars((string) $v) . ', which this installer cannot upgrade. No changes were made to the database.</h2><br/><a href="Step0.php" class="btn btn-danger"><i class="fa fa-refresh"></i> Start Again</a>');
+                                }
+                            }
 
                             //----------------------------To select all extra table-------------------------------------
 
@@ -1282,7 +1294,7 @@ WHERE value='4.6' OR value='4.7' OR value LIKE '4.8%' OR value='4.9' OR value='5
                                             }
                                             if (par_rep_mt('/.+;/', $l) != 0 && !$delim) {
 
-                                                $result = $dbconncus->query($cmd) or die(mysqli_error($dbconn) . ' Show Error 7');
+                                                $result = $dbconncus->query($cmd) or die($dbconncus->error . ' Show Error 7');
                                                 $cmd = '';
                                             }
                                         }
