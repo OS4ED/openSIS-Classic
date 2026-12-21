@@ -600,8 +600,7 @@ function formcheck_periods_attendance_F2(option, attendance, i_value)
             document.getElementById('get_status').value = 'false';
         } else
             err[err.length] = '';
-        var obj = document.getElementById('ajax_output');
-        if (err != '' && obj) {
+        if (err != '') {
             obj.style.color = '#ff0000';
             obj.innerHTML = err.join('<br />');
             return;
@@ -838,10 +837,44 @@ function missing_attn_error(err)
 }
 //-------------------------------------Missing Attendance end ------------------------------------------------
 
-function recalculate_gpa(stu_all, mp)
+function recalculate_gpa(stu_all, mp, csrfToken)
 {
-    var url = 'RecalCulateProcess.php?students=' + stu_all + '&mp=' + mp;
-    ajax_call_modified(url, re_gpa_callback, recal_gpa_error);
+    if (!stu_all || !mp || !csrfToken) {
+        recal_gpa_error('Invalid students, marking period or security token.');
+        return;
+    }
+
+    var xmlHttp = new XMLHttpRequest();
+
+    document.getElementById("calculating").style.display = "block";
+
+    xmlHttp.onload = function () {
+        document.getElementById("calculating").style.display = "none";
+
+        if (xmlHttp.status === 200) {
+            re_gpa_callback(xmlHttp.responseText);
+        } else {
+            recal_gpa_error('GPA recalculation failed. HTTP ' + xmlHttp.status);
+        }
+    };
+
+    xmlHttp.onerror = function () {
+        document.getElementById("calculating").style.display = "none";
+        recal_gpa_error('Network error during GPA recalculation.');
+    };
+
+    xmlHttp.open("POST", "RecalCulateProcess.php", true);
+
+    xmlHttp.setRequestHeader(
+        "Content-Type",
+        "application/x-www-form-urlencoded"
+    );
+
+    xmlHttp.send(
+        "students=" + encodeURIComponent(stu_all) +
+        "&mp=" + encodeURIComponent(mp) +
+        "&gpa_recalc_csrf_token=" + encodeURIComponent(csrfToken)
+    );
 }
 function re_gpa_callback(re_gpa_data)
 {
@@ -855,10 +888,43 @@ function recal_gpa_error(err)
 }
 
 
-function calculate_gpa(mp)
+function calculate_gpa(mp, csrfToken)
 {
-    var url = 'CalculateGpaProcess.php?&mp=' + mp;
-    ajax_call_modified(url, gpa_callback, gpa_error);
+    if (!mp || !csrfToken) {
+        gpa_error('Invalid marking period or security token.');
+        return;
+    }
+
+    var xmlHttp = new XMLHttpRequest();
+
+    document.getElementById("calculating").style.display = "block";
+
+    xmlHttp.onload = function () {
+        document.getElementById("calculating").style.display = "none";
+
+        if (xmlHttp.status === 200) {
+            gpa_callback(xmlHttp.responseText);
+        } else {
+            gpa_error('GPA calculation failed. HTTP ' + xmlHttp.status);
+        }
+    };
+
+    xmlHttp.onerror = function () {
+        document.getElementById("calculating").style.display = "none";
+        gpa_error('Network error during GPA calculation.');
+    };
+
+    xmlHttp.open("POST", "CalculateGpaProcess.php", true);
+
+    xmlHttp.setRequestHeader(
+        "Content-Type",
+        "application/x-www-form-urlencoded"
+    );
+
+    xmlHttp.send(
+        "mp=" + encodeURIComponent(mp) +
+        "&gpa_csrf_token=" + encodeURIComponent(csrfToken)
+    );
 }
 function gpa_callback(re_gpa_data)
 {
@@ -3071,6 +3137,10 @@ function parentLookupCallback(data)
 function SelectedParent(address_id, type, other_p_erson_id = '')
 {
     var selected_staff = document.querySelector('input[name="staff"]:checked').value;
+    var encoded_type = encodeURIComponent(type);
+    var encoded_other_person_id = encodeURIComponent(other_p_erson_id);
+    var encoded_address_id = encodeURIComponent(address_id);
+    var encoded_selected_staff = encodeURIComponent(selected_staff);
     //ajax_call('modules/students/.php?id=' + id+'&table_name='+table, SelectedParentCallback, chooseCpModalError);
 
     // if(type == 'primary')
@@ -3085,9 +3155,9 @@ function SelectedParent(address_id, type, other_p_erson_id = '')
     $("#modal_default_lookup").modal('toggle');
     
     if (type == 'other')
-        window.location.href = 'Modules.php?modname=students/Student.php&include=AddressInc&category_id=3&func=search_select&type=' + encodeURIComponent(type) + '&nfunc=status&ajax=true&button=Select&con_info=old&add_id=' + encodeURIComponent(other_p_erson_id) + '&address_id=' + encodeURIComponent(address_id) + '&staff=' + encodeURIComponent(selected_staff) + '&person_id=' + encodeURIComponent(other_p_erson_id);
+        window.location.href = 'Modules.php?modname=students/Student.php&include=AddressInc&category_id=3&func=search_select&type=' + encoded_type + '&nfunc=status&ajax=true&button=Select&con_info=old&add_id=' + encoded_other_person_id + '&address_id=' + encoded_address_id + '&staff=' + encoded_selected_staff + '&person_id=' + encoded_other_person_id;
     else
-        window.location.href = 'Modules.php?modname=students/Student.php&include=AddressInc&category_id=3&func=search_select&type=' + encodeURIComponent(type) + '&nfunc=status&ajax=true&button=Select&add_id=&address_id=' + encodeURIComponent(address_id) + '&staff=' + encodeURIComponent(selected_staff);
+        window.location.href = 'Modules.php?modname=students/Student.php&include=AddressInc&category_id=3&func=search_select&type=' + encoded_type + '&nfunc=status&ajax=true&button=Select&add_id=&address_id=' + encoded_address_id + '&staff=' + encoded_selected_staff;
 
     // var detailsOfSelectedContact    =   selectedContact(selected_staff);
 

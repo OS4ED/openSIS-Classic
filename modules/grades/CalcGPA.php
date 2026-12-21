@@ -52,17 +52,71 @@ $table .= '</TD>
 	</TR>' .
         '</TABLE></TD><TD width=350><small>'._gpaCalculationModifiesExistingRecords.'.<BR><BR>'._gpaCalculationModifiesExistingRecords.'.  </small></TD></TR></TABLE>';
 
-if (!$_REQUEST['modfunc']) {
-    echo "<FORM name=sav id=sav action=Modules.php?modname=" . strip_tags(trim($_REQUEST[modname])) . "&modfunc=save method=POST>";
-    PopTable_wo_header('header');
-    echo '<CENTER><h4>'._calculateGpaAndClassRank.'</CENTER></h4><br/>';
-    echo '<center>' . $table . '</center>';
-    PopTable('footer');
-    echo '<BR><CENTER>' . SubmitButton(_calculateGpa, '', 'class=btn_re_enroll') . '</CENTER>';
-    echo "</FORM>";
+
+// Generate a session-based CSRF token.
+if (
+    empty($_SESSION['gpa_csrf_token']) ||
+    !is_string($_SESSION['gpa_csrf_token'])
+) {
+    $_SESSION['gpa_csrf_token'] = bin2hex(random_bytes(32));
 }
-if (clean_param($_REQUEST['modfunc'], PARAM_ALPHA) == 'save') {
+
+if (empty($_REQUEST['modfunc'])) {
+
+    echo '<form name="sav" id="sav"
+        action="Modules.php?modname=grades/CalcGPA.php&amp;modfunc=save"
+        method="POST">';
+
+    echo '<input type="hidden" name="gpa_csrf_token" value="'
+        . htmlspecialchars($_SESSION['gpa_csrf_token'], ENT_QUOTES, 'UTF-8')
+        . '">';
+
+    PopTable_wo_header('header');
+
+    echo '<CENTER><h4>' . _calculateGpaAndClassRank
+        . '</h4></CENTER><br/>';
+
+    echo '<center>' . $table . '</center>';
+
+    PopTable('footer');
+
+    echo '<BR><CENTER>'
+        . SubmitButton(_calculateGpa, '', 'class=btn_re_enroll')
+        . '</CENTER>';
+
+    echo '</form>';
+}
+
+if (clean_param($_REQUEST['modfunc'] ?? '', PARAM_ALPHA) === 'save') {
+
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+        http_response_code(405);
+        exit('Method not allowed.');
+    }
+
+    $csrfToken = $_POST['gpa_csrf_token'] ?? null;
+
+    if (
+        !is_string($csrfToken) ||
+        !hash_equals($_SESSION['gpa_csrf_token'], $csrfToken)
+    ) {
+        http_response_code(403);
+        exit('Invalid security token.');
+    }
+
+    $mp = $_POST['marking_period_id'] ?? null;
+
+    if (!is_string($mp) || $mp === '') {
+        http_response_code(400);
+        exit('Invalid marking period.');
+    }
+
     unset($_REQUEST['modfunc']);
-    echo '<script type=text/javascript>calculate_gpa(\'' . strip_tags(trim($_REQUEST['marking_period_id'])) . '\');</script>';
+
+    echo '<script type="text/javascript">calculate_gpa('
+        . json_encode($mp, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT)
+        . ','
+        . json_encode($csrfToken)
+        . ');</script>';
 }
 ?>

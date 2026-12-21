@@ -26,21 +26,49 @@
 #
 #***************************************************************************************
 // Establish MySQL DB connection.  
+// class ConnectDBOpensis
+// {
+//     public $auto_init = true;
+    
+//     function init($DatabaseServer, $DatabaseUsername, $DatabasePassword, $DatabaseName)
+//     {
+//         $user_agent = explode('/', isset($_SERVER['HTTP_USER_AGENT']) ? $_SERVER['HTTP_USER_AGENT'] : '');
+//         if (isset($user_agent[0]) && $user_agent[0] == 'Mozilla') {
+//             // return new mysqli($DatabaseServer, $DatabaseUsername, $DatabasePassword, $DatabaseName);
+//             $conn = new mysqli($DatabaseServer, $DatabaseUsername, $DatabasePassword, $DatabaseName);
+//             // Disable strict mode to ensure compatibility
+//             if ($conn && !$conn->connect_errno) {
+//                 $conn->query("SET SESSION sql_mode = ''");
+//             }
+//             return $conn;
+//         }
+//         return null;
+//     }
+// }
+
 class ConnectDBOpensis
 {
     public $auto_init = true;
     
-    function init($DatabaseServer, $DatabaseUsername, $DatabasePassword, $DatabaseName)
+    function init($DatabaseServer, $DatabaseUsername, $DatabasePassword, $DatabaseName, $DatabasePort = null)
     {
-        $user_agent = explode('/', isset($_SERVER['HTTP_USER_AGENT']) ? $_SERVER['HTTP_USER_AGENT'] : '');
-        if (isset($user_agent[0]) && $user_agent[0] == 'Mozilla') {
-            $conn = new mysqli($DatabaseServer, $DatabaseUsername, $DatabasePassword, $DatabaseName);
-            // Disable strict mode to ensure compatibility
-            if ($conn && !$conn->connect_errno) {
-                $conn->query("SET SESSION sql_mode = ''");
-            }
-            return $conn;
+        $port = null;
+
+        if ($DatabasePort !== null && $DatabasePort !== '') {
+            $port = (int) $DatabasePort;
         }
-        return null;
+
+        if ($port) {
+            $conn = @new mysqli($DatabaseServer, $DatabaseUsername, $DatabasePassword, $DatabaseName, $port);
+        } else {
+            $conn = @new mysqli($DatabaseServer, $DatabaseUsername, $DatabasePassword, $DatabaseName);
+        }
+
+        if ($conn && !$conn->connect_errno) {
+            // Disable strict mode to ensure compatibility.
+            $conn->query("SET SESSION sql_mode = ''");
+        }
+
+        return $conn ?: false;
     }
 }

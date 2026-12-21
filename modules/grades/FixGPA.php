@@ -38,34 +38,125 @@ foreach($mps as $mp)
 		$message .= '<INPUT type=radio name=marking_period_id value='.$mp.($mp==UserMP()?' CHECKED':'').'>'.GetMP($mp).'<BR>';
 }
 $message .= '</TD></TR></TABLE>';
-if($_REQUEST['search_modfunc']=='list')
-{
-    echo "<FORM name=sav id=sav action=Modules.php?modname=".strip_tags(trim($_REQUEST[modname]))."&modfunc=save method=POST>";
-    PopTable_wo_header ('header');
-    echo '<CENTER><h4>'._whenDoYouWantToRecalculateTheRunningGpaNumbers.'</CENTER></h4><br/>';
-    echo '<center>'.$message.'</center>';
-    PopTable ('footer');
+// Generate a session-based CSRF token for GPA recalculation.
+if (
+    empty($_SESSION['gpa_recalc_csrf_token']) ||
+    !is_string($_SESSION['gpa_recalc_csrf_token'])
+) {
+    $_SESSION['gpa_recalc_csrf_token'] = bin2hex(random_bytes(32));
 }
-if(clean_param($_REQUEST['modfunc'],PARAM_ALPHA)=='save')
-{
-    if($_REQUEST['student'])
-    {
-        foreach($_REQUEST['student'] as $student_id=>$yes)
-        {
-            $stu_all.=$student_id.',';
-        }
-        $stu_all=  substr($stu_all, 0,-1);
-        
-        echo '<script type=text/javascript>recalculate_gpa(\''.$stu_all.'\',\''.$_REQUEST['marking_period_id'].'\');</script>';
 
+if (($_REQUEST['search_modfunc'] ?? '') === 'list') {
+
+    echo '<form name="sav" id="sav"
+        action="Modules.php?modname=grades/FixGPA.php&amp;modfunc=save"
+        method="POST">';
+
+    echo '<input type="hidden" name="gpa_recalc_csrf_token" value="'
+        . htmlspecialchars(
+            $_SESSION['gpa_recalc_csrf_token'],
+            ENT_QUOTES,
+            'UTF-8'
+        )
+        . '">';
+
+    PopTable_wo_header('header');
+
+    echo '<CENTER><h4>'
+        . _whenDoYouWantToRecalculateTheRunningGpaNumbers
+        . '</h4></CENTER><br/>';
+
+    echo '<center>' . $message . '</center>';
+
+    PopTable('footer');
+}
+
+if (clean_param($_REQUEST['modfunc'] ?? '', PARAM_ALPHA) === 'save') {
+
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+        http_response_code(405);
+        exit('Method not allowed.');
     }
-    else
-    {
-         $err="<b><font color=red>"._noStudentsAreSelected.".</font></b>";  
-         unset($_REQUEST['modfunc']);
+
+    $csrfToken = $_POST['gpa_recalc_csrf_token'] ?? null;
+
+    if (
+        !is_string($csrfToken) ||
+        !hash_equals(
+            $_SESSION['gpa_recalc_csrf_token'],
+            $csrfToken
+        )
+    ) {
+        http_response_code(403);
+        exit('Invalid security token.');
     }
-  }
-  echo $err;
+
+    $selectedStudents = $_POST['student'] ?? [];
+
+    if (!is_array($selectedStudents)) {
+        http_response_code(400);
+        exit('Invalid student selection.');
+    }
+
+    if (!empty($selectedStudents)) {
+
+        $studentIds = [];
+
+        $options = [
+            'options' => [
+                'min_range' => 1,
+                'max_range' => 2147483647
+            ]
+        ];
+
+        foreach (array_keys($selectedStudents) as $studentId) {
+
+            $validatedId = filter_var(
+                $studentId,
+                FILTER_VALIDATE_INT,
+                $options
+            );
+
+            if ($validatedId === false) {
+                http_response_code(400);
+                exit('Invalid student ID.');
+            }
+
+            $studentIds[] = $validatedId;
+        }
+
+        $mp = filter_var(
+            $_POST['marking_period_id'] ?? null,
+            FILTER_VALIDATE_INT,
+            $options
+        );
+
+        if ($mp === false) {
+            http_response_code(400);
+            exit('Invalid marking period.');
+        }
+
+        $stu_all = implode(',', array_unique($studentIds));
+
+        echo '<script type="text/javascript">recalculate_gpa('
+            . json_encode($stu_all)
+            . ','
+            . json_encode((string) $mp)
+            . ','
+            . json_encode($csrfToken)
+            . ');</script>';
+
+    } else {
+
+        $err = '<b><font color="red">'
+            . _noStudentsAreSelected
+            . '.</font></b>';
+
+        unset($_REQUEST['modfunc']);
+    }
+}
+
+echo $err ?? '';
 if(!$_REQUEST['modfunc'])
 {
 	$extra['link'] = array('FULL_NAME'=>false);
