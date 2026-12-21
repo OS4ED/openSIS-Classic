@@ -37,49 +37,55 @@ function db_start()
         case 'mysqli':
 
             if ($connection->auto_init == true) {
-                $connection = $connection->init($DatabaseServer, $DatabaseUsername, $DatabasePassword, $DatabaseName);
+                $connection = $connection->init($DatabaseServer, $DatabaseUsername, $DatabasePassword, $DatabaseName, $DatabasePort);
+if ($connection instanceof mysqli && !$connection->connect_errno) {
                 mysqli_set_charset($connection, "utf8");
+            }
             }
             break;
     }
 
     // Error code for both.
-    if ($connection === false) {
+    if (!($connection instanceof mysqli) || $connection->connect_errno) {
         switch ($DatabaseType) {
             case 'mysqli':
-                $errormessage = $connection->error;
+                $errormessage = $connection instanceof mysqli ? $connection->connect_error : 'Unable to initialize mysqli connection.';
                 break;
         }
-        db_show_error("", "" . _couldNotConnectToDatabase . ": $DatabaseServer", $errormessage);
+        $serverLabel = $DatabaseServer . (!empty($DatabasePort) ? ':' . $DatabasePort : '');
+        db_show_error("", "" . _couldNotConnectToDatabase . ": $serverLabel", $errormessage);
     }
     return $connection;
 }
 
 
 ##### Connection help #####
-if (!empty($DatabaseServer) && !empty($DatabaseUsername) && !empty($DatabaseName))
+if (!empty($DatabaseServer) && !empty($DatabaseUsername) && !empty($DatabaseName)) {
+    if (!empty($DatabasePort)) {
+        $connection = mysqli_connect($DatabaseServer, $DatabaseUsername, $DatabasePassword, $DatabaseName, (int) $DatabasePort);
+    } else {
     $connection = mysqli_connect($DatabaseServer, $DatabaseUsername, $DatabasePassword, $DatabaseName);
+    }
 
     if ($connection) {
         $result = $connection->query("SHOW VARIABLES WHERE VARIABLE_NAME = 'event_scheduler'");
-        if($result && mysqli_num_rows($result) === 0){
             if ($result && mysqli_num_rows($result) > 0) {
                 $row = mysqli_fetch_assoc($result);
-                if (strtolower($row['Value']) !== 'on') {
+            if (!empty($row['Value']) && strtolower($row['Value']) !== 'on') {
                 $connection->query("SET GLOBAL event_scheduler = ON");
                 }
             }
-            $result = mysqli_query($conn, "SELECT @@GLOBAL.sql_mode AS sql_mode");
+        $result = mysqli_query($connection, "SELECT @@GLOBAL.sql_mode AS sql_mode");
             if ($result && mysqli_num_rows($result) > 0) {
                 $row = mysqli_fetch_assoc($result);
-                if (strtoupper($row['sql_mode']) !== 'NO_ENGINE_SUBSTITUTION') {
+            if (!empty($row['sql_mode']) && strtoupper($row['sql_mode']) !== 'NO_ENGINE_SUBSTITUTION') {
                 $connection->query("SET @@GLOBAL.sql_mode = 'NO_ENGINE_SUBSTITUTION'");
                 }
             }
-            $result = mysqli_query($conn, "SELECT @@GLOBAL.log_bin_trust_function_creators AS lbtfc");
+        $result = mysqli_query($connection, "SELECT @@GLOBAL.log_bin_trust_function_creators AS lbtfc");
             if ($result && mysqli_num_rows($result) > 0) {
                 $row = mysqli_fetch_assoc($result);
-                if ((int)$row['lbtfc'] !== 1) {
+            if ((int) $row['lbtfc'] !== 1) {
                 $connection->query("SET @@GLOBAL.log_bin_trust_function_creators = 1");
                 }
             }
@@ -279,14 +285,14 @@ function db_fetch_row($result)
     switch ($DatabaseType) {
         case 'mysqli':
             if ($result instanceof mysqli_result) {
-                $return = $result->fetch_assoc();
-                if (is_array($return)) {
+            $return = $result->fetch_assoc();
+            if (is_array($return)) {
                     foreach ($return as $key => $value) {
-                        if (is_int($key)) {
-                            unset($return[$key]);
-                        }
+                    if (is_int($key)) {
+                        unset($return[$key]);
                     }
                 }
+            }
             }
             break;
     }
@@ -376,62 +382,97 @@ function db_show_error($sql, $failnote, $additional = '')
 {
     global $openSISTitle, $openSISVersion, $openSISNotifyAddress;
 
-    PopTable('header', _error);
+    // PopTable('header', _error);
+    $labels = array(
+        'error' => defined('_error') ? _error : 'Error',
+        'date' => defined('_date') ? _date : 'Date',
+        'failureNotice' => defined('_failureNotice') ? _failureNotice : 'Failure Notice',
+        'sql' => defined('_sql') ? _sql : 'SQL',
+        'traceback' => defined('_traceback') ? _traceback : 'Traceback',
+        'additionalInformation' => defined('_additionalInformation') ? _additionalInformation : 'Additional Information',
+        'summary' => defined('_openSisHasEncounteredAnErrorThatCouldHaveResultedFromAnyOfTheFollowing')
+            ? _openSisHasEncounteredAnErrorThatCouldHaveResultedFromAnyOfTheFollowing
+            : 'openSIS encountered an error that may have been caused by one of the following',
+        'invalidDataInput' => defined('_invalidDataInput') ? _invalidDataInput : 'Invalid data input',
+        'databaseSqlError' => defined('_databaseSqlError') ? _databaseSqlError : 'Database SQL error',
+        'programError' => defined('_programError') ? _programError : 'Program error',
+        'screenshotHelp' => defined('_pleaseTakeThisScreenShotAndSendItToYourOpenSisRepresentativeForDebuggingAndResolution')
+            ? _pleaseTakeThisScreenShotAndSendItToYourOpenSisRepresentativeForDebuggingAndResolution
+            : 'Please take a screenshot and send it to your openSIS representative for debugging and resolution',
+        'sqlStatement' => defined('_sqlStatement') ? _sqlStatement : 'SQL Statement',
+        'additionalInfo' => defined('_additionalInfo') ? _additionalInfo : 'Additional Info',
+        'requestArray' => defined('_requestArray') ? _requestArray : 'Request Array',
+        'sessionArray' => defined('_sessionArray') ? _sessionArray : 'Session Array',
+        'dbErrorMailSubject' => defined('_openSisDatabaseError') ? _openSisDatabaseError : 'openSIS Database Error',
+    );
+
+    if (function_exists('PopTable')) {
+        PopTable('header', $labels['error']);
+    } else {
+        echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>' . htmlspecialchars($labels['error']) . '</title></head><body style="font-family: Arial, sans-serif; margin: 20px;">';
+        echo '<h2>' . htmlspecialchars($labels['error']) . '</h2>';
+    }
+
     $tb = debug_backtrace();
-    $error = $tb[1]['file'] . " at " . $tb[1]['line'];
+    // $error = $tb[1]['file'] . " at " . $tb[1]['line'];
+    $error = ($tb[1]['file'] ?? 'unknown file') . " at " . ($tb[1]['line'] ?? 'unknown line');
     echo "
 		<TABLE CELLSPACING=10 BORDER=0>
-			<TD align=right><b>" . _date . ":</b></TD>
+			<TD align=right><b>" . $labels['date'] . ":</b></TD>
 			<TD><pre>" . date("m/d/Y h:i:s") . "</pre></TD>
 		</TR><TR>
-			<TD align=right><b>" . _failureNotice . ":</b></TD>
+			<TD align=right><b>" . $labels['failureNotice'] . ":</b></TD>
 			<TD><pre> $failnote </pre></TD>
 		</TR><TR>
-			<TD align=right><b>" . _sql . ":</b></TD>
+			<TD align=right><b>" . $labels['sql'] . ":</b></TD>
 			<TD>$sql</TD>
 		</TR>
 		</TR><TR>
-			<TD align=right><b>" . _traceback . ":</b></TD>
+			<TD align=right><b>" . $labels['traceback'] . ":</b></TD>
 			<TD>$error</TD>
 		</TR>
 		</TR><TR>
-			<TD align=right><b>" . _additionalInformation . ":</b></TD>
+			<TD align=right><b>" . $labels['additionalInformation'] . ":</b></TD>
 			<TD>$additional</TD>
 		</TR>
 		</TABLE>";
     echo "
 		<TABLE CELLSPACING=10 BORDER=0>
-			<TR><TD align=right><b>" . _date . ":</TD>
+			<TR><TD align=right><b>" . $labels['date'] . ":</TD>
 			<TD><pre>" . date("m/d/Y h:i:s") . "</pre></TD>
 		</TR><TR>
 			<TD align=right></TD>
-			<TD>" . _openSisHasEncounteredAnErrorThatCouldHaveResultedFromAnyOfTheFollowing . ":
+			<TD>" . $labels['summary'] . ":
 			<br/>
 			<ul>
-			<li>" . _invalidDataInput . "</li>
-			<li>" . _databaseSqlError . "</li>
-			<li>" . _programError . "</li>
+			<li>" . $labels['invalidDataInput'] . "</li>
+			<li>" . $labels['databaseSqlError'] . "</li>
+			<li>" . $labels['programError'] . "</li>
 			</ul>
 
-			" . _pleaseTakeThisScreenShotAndSendItToYourOpenSisRepresentativeForDebuggingAndResolution . ".
+			" . $labels['screenshotHelp'] . ".
 			</TD>
 		</TR>
 
 		</TABLE>";
     //Something you have asked the system to do has thrown a database error.  A system administrator has been notified, and the problem will be fixed as soon as possible.  It might be that changing the input parameters sent to this program will cause it to run properly.  Thanks for your patience.
+    if (function_exists('PopTable')) {
     PopTable('footer');
-    echo "<!-- " . _sqlStatement . ": \n\n $sql \n\n -->";
+    } else {
+        echo '</body></html>';
+    }
+    echo "<!-- " . $labels['sqlStatement'] . ": \n\n $sql \n\n -->";
 
     if ($openSISNotifyAddress) {
         $message = "System : " . $openSISTitle . " \n";
-        $message .= "" . _date . ": " . date("m/d/Y h:i:s") . "\n";
+        $message .= "" . $labels['date'] . ": " . date("m/d/Y h:i:s") . "\n";
         $message .= " Page : " . $_SERVER['PHP_SELF'] . ' ' . ProgramTitle() . " \n\n";
-        $message .= "" . _failureNotice . ":  $failnote \n";
-        $message .= "" . _additionalInfo . ": $additional \n";
+        $message .= "" . $labels['failureNotice'] . ":  $failnote \n";
+        $message .= "" . $labels['additionalInfo'] . ": $additional \n";
         $message .= "\n $sql \n";
-        $message .= "" . _requestArray . ": \n" . ShowVar($_REQUEST, 'Y', 'N');
-        $message .= "\n\n" . _sessionArray . ": \n" . ShowVar($_SESSION, 'Y', 'N');
-        mail($openSISNotifyAddress, _openSisDatabaseError, $message);
+        $message .= "" . $labels['requestArray'] . ": \n" . ShowVar($_REQUEST, 'Y', 'N');
+        $message .= "\n\n" . $labels['sessionArray'] . ": \n" . ShowVar($_SESSION, 'Y', 'N');
+        mail($openSISNotifyAddress, $labels['dbErrorMailSubject'], $message);
     }
 
     die();

@@ -28,9 +28,17 @@
 #***************************************************************************************
 //declare(strict_types=1);
 error_reporting(0);
+// ini_set('display_errors', 1);
+// error_reporting(E_ALL);
 
 ini_set('session.cookie_httponly', '1');
 ini_set('session.cookie_samesite', 'Strict');
+$isHttpsRequest = (
+    (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off')
+    || (!empty($_SERVER['REQUEST_SCHEME']) && strtolower((string) $_SERVER['REQUEST_SCHEME']) === 'https')
+    || (!empty($_SERVER['SERVER_PORT']) && (int) $_SERVER['SERVER_PORT'] === 443)
+);
+ini_set('session.cookie_secure', $isHttpsRequest ? '1' : '0');
 
 include_once "functions/DelDirectoryFnc.php";
 include_once "functions/ParamLibFnc.php";
@@ -38,7 +46,6 @@ require_once "functions/PragRepFnc.php";
 include_once "RemoveBackup.php";
 include_once 'lang/language.php';
 include_once "functions/PasswordHashFnc.php";
-
 session_start();
 
 $index_commit_in    =   "";
