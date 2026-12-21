@@ -3137,6 +3137,10 @@ function parentLookupCallback(data)
 function SelectedParent(address_id, type, other_p_erson_id = '')
 {
     var selected_staff = document.querySelector('input[name="staff"]:checked').value;
+    var encoded_type = encodeURIComponent(type);
+    var encoded_other_person_id = encodeURIComponent(other_p_erson_id);
+    var encoded_address_id = encodeURIComponent(address_id);
+    var encoded_selected_staff = encodeURIComponent(selected_staff);
     //ajax_call('modules/students/.php?id=' + id+'&table_name='+table, SelectedParentCallback, chooseCpModalError);
 
     // if(type == 'primary')
@@ -3151,9 +3155,9 @@ function SelectedParent(address_id, type, other_p_erson_id = '')
     $("#modal_default_lookup").modal('toggle');
     
     if (type == 'other')
-        window.location.href = 'Modules.php?modname=students/Student.php&include=AddressInc&category_id=3&func=search_select&type=' + type + '&nfunc=status&ajax=true&button=Select&con_info=old&add_id=' + other_p_erson_id + '&address_id=' + address_id + '&staff=' + selected_staff + '&person_id=' + other_p_erson_id;
+        window.location.href = 'Modules.php?modname=students/Student.php&include=AddressInc&category_id=3&func=search_select&type=' + encoded_type + '&nfunc=status&ajax=true&button=Select&con_info=old&add_id=' + encoded_other_person_id + '&address_id=' + encoded_address_id + '&staff=' + encoded_selected_staff + '&person_id=' + encoded_other_person_id;
     else
-        window.location.href = 'Modules.php?modname=students/Student.php&include=AddressInc&category_id=3&func=search_select&type=' + type + '&nfunc=status&ajax=true&button=Select&add_id=&address_id=' + address_id + '&staff=' + selected_staff;
+        window.location.href = 'Modules.php?modname=students/Student.php&include=AddressInc&category_id=3&func=search_select&type=' + encoded_type + '&nfunc=status&ajax=true&button=Select&add_id=&address_id=' + encoded_address_id + '&staff=' + encoded_selected_staff;
 
     // var detailsOfSelectedContact    =   selectedContact(selected_staff);
 
