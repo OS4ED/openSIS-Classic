@@ -2328,18 +2328,38 @@ function checkDuplicateName(param1, param2, param3)
     {
         var val = param2.value;
         var field_id = param2.id;
-        ajax_call('CheckDuplicateName.php?table_name=' + table_name + '&field_name=' + field_name + '&val=' + val + '&field_id=' + field_id + '&msg=' + msg + '&id=' + param3, checkDuplicateNameCallback, checkDuplicateNameError);
+        ajax_call(
+            'CheckDuplicateName.php?table_name=' + encodeURIComponent(table_name)
+            + '&field_name=' + encodeURIComponent(field_name)
+            + '&val=' + encodeURIComponent(val)
+            + '&field_id=' + encodeURIComponent(field_id)
+            + '&msg=' + encodeURIComponent(msg)
+            + '&id=' + encodeURIComponent(param3 == null || param3 === '' ? 0 : param3),
+            checkDuplicateNameCallback,
+            checkDuplicateNameError
+        );
     }
 }
 function checkDuplicateNameCallback(data)
 {
-    var data_return = data.split('_');
+    var result = String(data).trim().match(
+        /^([01])_([A-Za-z0-9_.:\[\]-]{1,128})_school name$/
+    );
+
+    if (!result)
+    {
+        checkDuplicateNameError('Invalid duplicate check response.');
+        return;
+    }
+
     var obj = document.getElementById('divErr');
-    if (data_return[0] != 0)
+    var field = document.getElementById(result[2]);
+
+    if (result[1] === '1' && obj && field)
     {
         obj.style.color = '#ff0000';
-        obj.innerHTML = 'Duplicate ' + data_return[2];
-        document.getElementById(data_return[1]).value = '';
+        obj.textContent = 'Duplicate school name';
+        field.value = '';
     }
 }
 function checkDuplicateNameError(err)
