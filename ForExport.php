@@ -112,8 +112,20 @@ if(optional_param('modname','',PARAM_NOTAGS))
 	  }
          }
        
-		 if(substr(optional_param('modname','',PARAM_NOTAGS),0,14)=='miscellaneous/')
+    // Restrict miscellaneous access to approved programs.
+    if (
+        strpos($modname, 'miscellaneous/') === 0 &&
+        User('USERNAME') &&
+        (
+            in_array($modname, [
+                'miscellaneous/Portal.php',
+                'miscellaneous/ViewContact.php'
+            ], true) ||
+            AllowUse($modname)
+        )
+    ) {
 		$allowed = true;
+    }
                   if(optional_param('modname','',PARAM_NOTAGS)=='scheduling/PrintSchedules.php' && UserProfileID()==4)
 		$allowed = true;
                  if(optional_param('modname','',PARAM_NOTAGS)=='users/TeacherPrograms.php?include=attendance/TakeAttendance.php' && User('PROFILE')=='teacher' && AllowEdit(optional_param('modname','',PARAM_NOTAGS)))

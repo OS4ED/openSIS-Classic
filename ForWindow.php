@@ -107,8 +107,28 @@ if (clean_param($_REQUEST['modname'], PARAM_NOTAGS)) {
         }
     }
 
-    if (substr(optional_param('modname', '', PARAM_NOTAGS), 0, 14) == 'miscellaneous/')
+    // Restrict miscellaneous access to approved programs.
+    if (
+        strpos($modname, 'miscellaneous/') === 0 &&
+        User('USERNAME') &&
+        (
+            in_array($modname, [
+                'miscellaneous/Portal.php',
+                'miscellaneous/ViewContact.php'
+            ], true) ||
+            AllowUse($modname)
+            ||
+            (
+                $modname === 'miscellaneous/ChooseParentCourse.php' &&
+                (
+                    AllowUse('scheduling/Courses.php') ||
+                    AllowUse('schoolsetup/Courses.php')
+                )
+            )
+        )
+    ) {
         $allowed = true;
+    }
 
     if ($allowed) {
         if (Preferences('SEARCH') != 'Y')

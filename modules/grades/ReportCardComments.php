@@ -27,6 +27,40 @@
 #
 #***************************************************************************************
 include('../../RedirectModulesInc.php');
+// Enforce authorization before processing grade setup requests.
+if (
+    empty($_SESSION['STAFF_ID']) ||
+    !function_exists('User') ||
+    !function_exists('AllowUse') ||
+    !function_exists('AllowEdit') ||
+    !in_array(User('PROFILE'), ['admin', 'teacher'], true) ||
+    !AllowUse('grades/ReportCardComments.php')
+) {
+    http_response_code(403);
+    exit('Access denied.');
+}
+
+$gradeSetupAction = $_REQUEST['modfunc'] ?? '';
+
+if (!is_string($gradeSetupAction)) {
+    http_response_code(400);
+    exit('Invalid action.');
+}
+
+$gradeSetupAction = clean_param($gradeSetupAction, PARAM_ALPHAMOD);
+
+// Only authorized administrators can modify grade settings.
+if (
+    in_array($gradeSetupAction, ['update', 'remove'], true) &&
+    (
+        User('PROFILE') !== 'admin' ||
+        !AllowEdit('grades/ReportCardComments.php')
+    )
+) {
+    http_response_code(403);
+    exit('Access denied to modify grade settings.');
+}
+
 include 'modules/grades/DeletePromptX.fnc.php';
 
 echo '<div class="panel panel-default">';

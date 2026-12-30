@@ -247,10 +247,38 @@ if (clean_param($_REQUEST['modname'], PARAM_NOTAGS)) {
             }
         }
     }
-    if (substr(clean_param($_REQUEST['modname'], PARAM_NOTAGS), 0, 14) == 'miscellaneous/')
+    // Permit only confirmed standalone miscellaneous programs
+    // or programs explicitly authorized for the current profile.
+    if (
+        strpos($modname, 'miscellaneous/') === 0 &&
+        User('USERNAME') &&
+        (
+            in_array($modname, [
+                'miscellaneous/Portal.php',
+                'miscellaneous/ViewContact.php'
+            ], true) ||
+            (function_exists('AllowUse') && AllowUse($modname))
+        )
+    ) {
         $allowed = true;
+    }
 
-    if ($allowed || $_SESSION['take_mssn_attn']) {
+    // Restrict the missing attendance exception to its intended program.
+    if (
+        $modname === 'users/TeacherPrograms.php' &&
+        ($_REQUEST['include'] ?? '') === 'attendance/TakeAttendance.php' &&
+        (
+            User('PROFILE') === 'admin' ||
+            (
+                User('PROFILE') === 'teacher' &&
+                !empty($_SESSION['take_mssn_attn'])
+            )
+        )
+    ) {
+        $allowed = true;
+    }
+
+    if ($allowed) {
         if (Preferences('SEARCH') != 'Y' && substr(clean_param($modname, PARAM_NOTAGS), 0, 6) != 'users/')
             $_REQUEST['search_modfunc'] = 'list';
 

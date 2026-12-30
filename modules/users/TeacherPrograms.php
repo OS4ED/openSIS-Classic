@@ -26,6 +26,90 @@
 #
 #***************************************************************************************
 include('../../RedirectModulesInc.php');
+
+// Validate the requested Teacher Programs module.
+$teacherProgramModule = $_REQUEST['include'] ?? '';
+
+$allowedTeacherPrograms = [
+    'attendance/TakeAttendance.php',
+    'attendance/MissingAttendance.php',
+    'grades/InputFinalGrades.php',
+    'grades/Grades.php',
+    'grades/ProgressReports.php',
+    'eligibility/EnterEligibility.php'
+];
+
+if (
+    !is_string($teacherProgramModule) ||
+    !in_array($teacherProgramModule, $allowedTeacherPrograms, true)
+) {
+    http_response_code(403);
+    exit('Access denied to the requested teacher program.');
+}
+
+$teacherProgramRoute =
+    'users/TeacherPrograms.php?include=' . $teacherProgramModule;
+
+$actorProfile = User('PROFILE');
+
+$isAttendanceProgram =
+    $teacherProgramModule === 'attendance/TakeAttendance.php';
+
+if ($actorProfile === 'admin') {
+
+    if (
+        !$isAttendanceProgram &&
+        !isset($_openSIS['Menu']['users'][$teacherProgramRoute]) &&
+        !AllowUse($teacherProgramRoute)
+    ) {
+        http_response_code(403);
+        exit('Access denied to the requested teacher program.');
+    }
+
+} elseif (
+    $actorProfile === 'teacher' &&
+    $isAttendanceProgram &&
+    !empty($_SESSION['take_mssn_attn'])
+) {
+
+    // Teachers may process only their own missing attendance.
+    $actorStaffId = filter_var(
+        $_SESSION['STAFF_ID'] ?? null,
+        FILTER_VALIDATE_INT,
+        ['options' => ['min_range' => 1]]
+    );
+
+    if ($actorStaffId === false) {
+        http_response_code(403);
+        exit('Invalid staff context.');
+    }
+
+    foreach ([$_GET, $_POST, $_REQUEST] as $parameters) {
+
+        if (!empty($parameters['staff_id'])) {
+
+            $requestedStaffId = filter_var(
+                $parameters['staff_id'],
+                FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => 1]]
+            );
+
+            if ($requestedStaffId !== $actorStaffId) {
+                http_response_code(403);
+                exit('Access denied to the selected teacher.');
+            }
+        }
+    }
+
+    $_SESSION['staff_id'] = $actorStaffId;
+    $_REQUEST['staff_id'] = $actorStaffId;
+
+} else {
+    http_response_code(403);
+    exit('Access denied to the requested teacher program.');
+}
+
+
 $cp_id = $_REQUEST['cp_id'];
 if (UserStaffID() || $_REQUEST['staff_id'])
     echo "<FORM class=\"form-horizontal\" name=\"search\" action=Modules.php?modname=$_REQUEST[modname]&dt=1&pr=1 method=POST>";
@@ -147,7 +231,7 @@ if (UserStaffID()) {
         $_openSIS['allow_edit'] = AllowEdit($_REQUEST['modname']);
         $_openSIS['User'] = array(1 => array('STAFF_ID' => UserStaffID(), 'NAME' => GetTeacher(UserStaffID()), 'USERNAME' => GetTeacher(UserStaffID(), '', 'USERNAME'), 'PROFILE' => 'teacher', 'SCHOOLS' => ',' . UserSchool() . ',', 'SYEAR' => UserSyear()));
 
-        include('modules/' . $_REQUEST['include']);
+        include('modules/' . $teacherProgramModule);
     }
     else {
         echo '<div class="panel panel-default">';
@@ -230,7 +314,7 @@ if (UserStaffID()) {
 
 
         //echo '<div class="panel-body">';
-        include('modules/' . $_REQUEST['include']);
+        include('modules/' . $teacherProgramModule);
         //echo '</div>';
 
         echo '</div>'; //.panel

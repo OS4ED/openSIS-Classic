@@ -177,6 +177,127 @@ function DBQuery($sql)
     }
     return $result ?? false;
 }
+
+
+
+/**
+ * Execute a parameterized MySQLi query.
+ *
+ * Returns mysqli_result for SELECT queries and
+ * true for successful INSERT, UPDATE or DELETE queries.
+ * Throws RuntimeException on execution failure.
+ */
+function DBQueryPrepared($sql, $types = '', array $params = [])
+{
+    global $DatabaseType, $connection;
+
+    $stmt = null;
+    $params = array_values($params);
+
+    try {
+        if (
+            $DatabaseType !== 'mysqli' ||
+            !($connection instanceof mysqli)
+        ) {
+            throw new RuntimeException('Invalid database connection.');
+        }
+
+        if (
+            !is_string($types) ||
+            preg_match('/[^isd]/', $types) ||
+            strlen($types) !== count($params)
+        ) {
+            throw new RuntimeException('Invalid query parameters.');
+        }
+
+        // Preserve existing openSIS database audit context.
+        $userId = $_SESSION['STAFF_ID']
+            ?? $_SESSION['STUDENT_ID']
+            ?? null;
+
+        if (!empty($userId)) {
+            $userId = filter_var(
+                $userId,
+                FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => 1]]
+            );
+
+            if ($userId === false) {
+                throw new RuntimeException('Invalid audit user.');
+            }
+
+            if (!$connection->query('SET @userId = ' . $userId)) {
+                throw new RuntimeException('Audit context failed.');
+            }
+        } else {
+            if (!$connection->query('SET @userId = NULL')) {
+                throw new RuntimeException('Audit context failed.');
+            }
+        }
+
+        // Prepare the SQL statement.
+        $stmt = $connection->prepare($sql);
+
+        if (!$stmt) {
+            throw new RuntimeException('Statement preparation failed.');
+        }
+
+        if ($stmt->param_count !== count($params)) {
+            throw new RuntimeException('Parameter count mismatch.');
+        }
+
+        // Bind parameters when required.
+        if ($types !== '') {
+            if (!$stmt->bind_param($types, ...$params)) {
+                throw new RuntimeException('Parameter binding failed.');
+            }
+        }
+
+        // Execute the SQL statement.
+        if (!$stmt->execute()) {
+            throw new RuntimeException('Statement execution failed.');
+        }
+
+        // Return result set for SELECT queries.
+        if ($stmt->field_count > 0) {
+            $result = $stmt->get_result();
+
+            if ($result === false) {
+                throw new RuntimeException('Result retrieval failed.');
+            }
+
+            return $result;
+        }
+
+        return true;
+
+    } catch (Throwable $e) {
+        error_log(
+            'DBQueryPrepared failed. Error code: ' . $e->getCode()
+        );
+
+        throw new RuntimeException('Database execution failed.');
+
+    } finally {
+        if ($stmt instanceof mysqli_stmt) {
+            $stmt->close();
+        }
+    }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 function DBQuery_assignment($sql)
 {
     global $DatabaseType, $_openSIS, $connection;

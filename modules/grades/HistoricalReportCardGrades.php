@@ -27,13 +27,93 @@
 #
 #***************************************************************************************
 include('../../RedirectModulesInc.php');
+
+// Restrict historical grade management to authorized administrators.
+if (
+    empty($_SESSION['STAFF_ID']) ||
+    ($_SESSION['PROFILE'] ?? '') !== 'admin' ||
+    !function_exists('User') ||
+    !function_exists('AllowUse') ||
+    !function_exists('AllowEdit') ||
+    User('PROFILE') !== 'admin' ||
+    !AllowUse('grades/HistoricalReportCardGrades.php') ||
+    !AllowEdit('grades/HistoricalReportCardGrades.php')
+) {
+    http_response_code(403);
+    exit('Access denied.');
+}
+
+
+// Generate a session-based CSRF token.
+if (
+    !isset($_SESSION['historical_report_card_csrf_token']) ||
+    !is_string($_SESSION['historical_report_card_csrf_token']) ||
+    $_SESSION['historical_report_card_csrf_token'] === ''
+) {
+    $_SESSION['historical_report_card_csrf_token'] =
+        bin2hex(random_bytes(32));
+}
+
+$historicalCsrfToken = $_SESSION['historical_report_card_csrf_token'];
+
+$requireHistoricalCsrf = static function () use ($historicalCsrfToken) {
+
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+        http_response_code(405);
+        exit('Method not allowed.');
+    }
+
+    $token = $_POST['historical_report_card_csrf_token'] ?? null;
+
+    if (
+        !is_string($token) ||
+        !hash_equals($historicalCsrfToken, $token)
+    ) {
+        http_response_code(403);
+        exit('Invalid security token.');
+    }
+};
+
 include 'modules/grades/DeletePromptX.fnc.php';
 DrawBC(""._gradebook." > " . ProgramTitle());
 Search('student_id');
 
-$_REQUEST['SCHOOL_NAME'] = str_replace("'", "\'", $_REQUEST['SCHOOL_NAME']);
+// $_REQUEST['SCHOOL_NAME'] = str_replace("'", "\'", $_REQUEST['SCHOOL_NAME']);
 if (isset($_REQUEST['student_id'])) {
-    $RET = DBGet(DBQuery('SELECT FIRST_NAME,LAST_NAME,MIDDLE_NAME,NAME_SUFFIX,SCHOOL_ID FROM students,student_enrollment WHERE students.STUDENT_ID=\'' . $_REQUEST['student_id'] . '\' AND student_enrollment.STUDENT_ID = students.STUDENT_ID '));
+    $lookupStudentId = filter_var(
+        $_REQUEST['student_id'],
+        FILTER_VALIDATE_INT,
+        ['options' => ['min_range' => 1]]
+    );
+    
+    $lookupSchoolId = filter_var(
+        UserSchool(),
+        FILTER_VALIDATE_INT,
+        ['options' => ['min_range' => 1]]
+    );
+    
+    if ($lookupStudentId === false || $lookupSchoolId === false) {
+        http_response_code(400);
+        exit('Invalid student or school ID.');
+    }
+    
+    $RET = DBGet(DBQueryPrepared(
+        'SELECT s.FIRST_NAME, s.LAST_NAME,
+            s.MIDDLE_NAME, s.NAME_SUFFIX, se.SCHOOL_ID
+        FROM students s
+        INNER JOIN student_enrollment se
+            ON se.STUDENT_ID = s.STUDENT_ID
+        WHERE s.STUDENT_ID = ?
+        AND se.SCHOOL_ID = ?
+        LIMIT 1',
+        'ii',
+        [$lookupStudentId, $lookupSchoolId]
+    ));
+    
+    if (empty($RET)) {
+        http_response_code(403);
+        exit('Access denied to the selected student.');
+    }
 
     $count_student_RET = DBGet(DBQuery('SELECT COUNT(*) AS NUM FROM students'));
     echo '<div class="panel panel-default">';
@@ -46,161 +126,466 @@ if (isset($_REQUEST['student_id'])) {
 }
 ####################
 if (UserStudentID()) {
-    $student_id = UserStudentID();
-    $_REQUEST['mp_id'];
-    if (isset($_REQUEST['mp_id']))
-        $mp_id = $_REQUEST['mp_id'];
-    else {
+    $student_id = filter_var(
+        UserStudentID(),
+        FILTER_VALIDATE_INT,
+        ['options' => ['min_range' => 1]]
+    );
 
-        $current_markingperiod = DBGet(DBQuery('SELECT MARKING_PERIOD_ID from student_gpa_calculated where marking_period_id=(SELECT marking_period_id FROM history_school WHERE STUDENT_ID=' . $student_id . ' ORDER BY ID LIMIT 0,1) AND STUDENT_ID=' . $student_id . ''));
-        $mp_id = $current_markingperiod[1]['MARKING_PERIOD_ID'];
+    $school_id = filter_var(
+        UserSchool(),
+        FILTER_VALIDATE_INT,
+        ['options' => ['min_range' => 1]]
+    );
+
+    if ($student_id === false || $school_id === false) {
+        http_response_code(403);
+        exit('Invalid student or school context.');
     }
-    $tab_id = ($_REQUEST['tab_id'] ? $_REQUEST['tab_id'] : 'grades');
-    if ($_REQUEST['modfunc'] == 'update' && $_REQUEST['removemp'] && $mp_id && DeletePromptX(_markingPeriod)) {
-        DBQuery('UPDATE student_gpa_calculated SET  cum_unweighted_factor=NULL WHERE student_id = ' . $student_id . ' and marking_period_id = ' . $mp_id . '');
+
+    // Verify the selected student's school association.
+    $studentAccess = DBQueryPrepared(
+        'SELECT 1 FROM student_enrollment
+        WHERE STUDENT_ID = ? AND SCHOOL_ID = ?
+        LIMIT 1',
+        'ii',
+        [$student_id, $school_id]
+    );
+
+    $hasStudentAccess = $studentAccess->num_rows > 0;
+    $studentAccess->free();
+
+    if (!$hasStudentAccess) {
+        http_response_code(403);
+        exit('Access denied to the selected student.');
+    }
+
+    // Validate historical marking period parameters.
+    $validateHistoricalMpId = static function ($value) {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        $id = filter_var(
+            $value,
+            FILTER_VALIDATE_INT,
+            ['options' => ['min_range' => 0]]
+        );
+
+        if ($id === false) {
+            http_response_code(400);
+            exit('Invalid marking period ID.');
+        }
+
+        return $id;
+    };
+
+    $requestedMpId = $validateHistoricalMpId(
+        $_REQUEST['mp_id'] ?? null
+    );
+
+    $new_sms = $validateHistoricalMpId(
+        $_REQUEST['new_sms'] ?? null
+    );
+
+    $mp_id = $requestedMpId;
+
+    if (!isset($_REQUEST['mp_id'])) {
+
+        $result = DBQueryPrepared(
+            'SELECT hs.MARKING_PERIOD_ID
+            FROM history_school hs
+            INNER JOIN student_gpa_calculated sg
+                ON sg.STUDENT_ID = hs.STUDENT_ID
+                AND sg.MARKING_PERIOD_ID = hs.MARKING_PERIOD_ID
+            INNER JOIN marking_periods mp
+                ON mp.MARKING_PERIOD_ID = hs.MARKING_PERIOD_ID
+            WHERE hs.STUDENT_ID = ?
+            AND mp.SCHOOL_ID = ?
+            ORDER BY hs.ID
+            LIMIT 1',
+            'ii',
+            [$student_id, $school_id]
+        );
+
+        $currentRecord = $result->fetch_assoc();
+        $result->free();
+
+        $mp_id = $validateHistoricalMpId(
+            $currentRecord['MARKING_PERIOD_ID'] ?? 0
+        );
+    }
+
+    // Both regular and historical periods must belong to this school.
+    foreach ([$mp_id, $new_sms] as $periodId) {
+
+        if (!$periodId) {
+            continue;
+        }
+
+        $result = DBQueryPrepared(
+            'SELECT 1 FROM marking_periods
+            WHERE MARKING_PERIOD_ID = ?
+            AND SCHOOL_ID = ?
+            LIMIT 1',
+            'ii',
+            [$periodId, $school_id]
+        );
+
+        $authorized = $result->num_rows > 0;
+        $result->free();
+
+        if (!$authorized) {
+            http_response_code(403);
+            exit('Access denied to the selected marking period.');
+        }
+    }
+
+    $tab_id = $_REQUEST['tab_id'] ?? 'grades';
+
+    if ($tab_id === '') {
+        $tab_id = 'grades';
+    }
+
+    if (!in_array($tab_id, ['grades', 'credits'], true)) {
+        http_response_code(400);
+        exit('Invalid report card tab.');
+    }
+    if ($_REQUEST['modfunc'] == 'update' && $_REQUEST['removemp'] && $mp_id && DeletePromptX(
+        _markingPeriod,
+        'delete',
+        'historical_report_card_csrf_token',
+        $historicalCsrfToken
+    )) {
+
+        $requireHistoricalCsrf();
+
+        if (empty($_POST['delete_ok'])) {
+            http_response_code(403);
+            exit('Invalid deletion confirmation.');
+        }
+
+        DBQueryPrepared(
+            'UPDATE student_gpa_calculated
+            SET cum_unweighted_factor = NULL
+            WHERE student_id = ?
+            AND marking_period_id = ?',
+            'ii',
+            [$student_id, $mp_id]
+        );
         unset($mp_id);
     }
     if ($_REQUEST['modfunc'] == 'update' && !$_REQUEST['removemp']) {
-        if ($_REQUEST['new_sms']) {
+        $requireHistoricalCsrf();
 
-            // ------------------------ Start -------------------------- //
-            $res = DBQuery('SELECT * FROM student_gpa_calculated WHERE student_id=' . $student_id . ' AND marking_period_id=' . $_REQUEST['new_sms']);
+        if ($new_sms) {
+
+            $res = DBQueryPrepared(
+                'SELECT 1 FROM student_gpa_calculated
+                WHERE student_id = ?
+                AND marking_period_id = ?',
+                'ii',
+                [$student_id, $new_sms]
+            );
+
             $rows = $res->num_rows;
+            $res->free();
 
             if ($rows == 0) {
-                DBQuery('INSERT INTO student_gpa_calculated (student_id, marking_period_id) VALUES (' . $student_id . ', ' . $_REQUEST['new_sms'] . ')');
-            } elseif ($rows != 0) {
-                echo '<div class="alert alert-success alert-bordered"><i class="icon-checkmark2"></i> '._thisMarkingPeriodsHasBeenUpdated.'.</div>';
+
+                DBQueryPrepared(
+                    'INSERT INTO student_gpa_calculated
+                    (student_id, marking_period_id)
+                    VALUES (?, ?)',
+                    'ii',
+                    [$student_id, $new_sms]
+                );
+
+            } else {
+
+                echo '<div class="alert alert-success alert-bordered">
+                    <i class="icon-checkmark2"></i> '
+                    . _thisMarkingPeriodsHasBeenUpdated
+                    . '.</div>';
             }
-            // ------------------------- End --------------------------- //
-            $mp_id = $_REQUEST['new_sms'];
+
+            $mp_id = $new_sms;
         }
-        if (($_REQUEST['SMS_GRADE_LEVEL'] || $_REQUEST['SCHOOL_NAME'] ) && $mp_id) {
+        $gradeLevel = $_REQUEST['SMS_GRADE_LEVEL'] ?? '';
+        $schoolName = $_REQUEST['SCHOOL_NAME'] ?? '';
 
-            if ($_REQUEST['SMS_GRADE_LEVEL']) {
-                $updategl = DBQuery('UPDATE student_gpa_calculated SET grade_level_short = \'' . trim($_REQUEST['SMS_GRADE_LEVEL']) . '\'
-                            WHERE marking_period_id = ' . $mp_id . ' AND student_id = ' . UserStudentID() . '');
-            }
-            $res = DBGet(DBQuery('SELECT count(*) as TOT  FROM history_school WHERE student_id=' . UserStudentID() . ' AND marking_period_id=' . $mp_id . ''));
-            $rows = $res[1]['TOT'];
-            if ($rows != 0 && $_REQUEST['SCHOOL_NAME']) {
-                $updatestats = 'UPDATE history_school SET school_name=\'' . trim($_REQUEST['SCHOOL_NAME']) . '\'
-                                     WHERE marking_period_id = ' . $mp_id . ' AND student_id = ' . UserStudentID() . '';
-                DBQuery($updatestats);
-            } elseif ($rows == 0) {
-                $updatestats = 'INSERT INTO history_school  (student_id, marking_period_id,school_name) VALUES
-                        (' . UserStudentID() . ',' . $mp_id . ',\'' . trim($_REQUEST['SCHOOL_NAME']) . '\')';
-                DBQuery($updatestats);
-            }
-
+        if (!is_string($gradeLevel) || !is_string($schoolName)) {
+            http_response_code(400);
+            exit('Invalid historical school information.');
         }
-        foreach ($_REQUEST['values'] as $id => $columns) {
-            $f = 0;
-            if ($id != 'new') {
 
+        $gradeLevel = trim($gradeLevel);
+        $schoolName = trim($schoolName);
 
-                $sql = "UPDATE student_report_card_grades SET ";
-                if ($columns['GPA_CAL'] == 'Y')
-                    $GPA_CAL_selected = true;
+        if (($gradeLevel !== '' || $schoolName !== '') && $mp_id) {
 
-                if (!isset($GPA_CAL_selected))
-                    $sql .= "GPA_CAL=NULL,";
-                if ($columns['UNWEIGHTED_GP']) {
-                    $gp = $columns['UNWEIGHTED_GP'];
-                } else {
-                    $gp_RET = DBGet(DBQuery('SELECT IF(ISNULL(UNWEIGHTED_GP),  WEIGHTED_GP,UNWEIGHTED_GP ) AS GP FROM student_report_card_grades WHERE id=\'' . $id . '\''));
-                    $gp = $gp_RET[1];
-                    $gp = $gp['GP'];
-                }
+            if ($gradeLevel !== '') {
 
-                $go = false;
-                if ($columns['WEIGHTED_GP'] == 'Y' && $tab_id == 'grades') {
-                    $sql .= 'WEIGHTED_GP' . '=\'' . $gp . '\',UNWEIGHTED_GP=NULL,';
-                    $go = true;
-                } elseif ($tab_id == 'grades') {
-                    $sql .= 'UNWEIGHTED_GP' . '=\'' . $gp . '\',WEIGHTED_GP=NULL,';
-                    $go = true;
-                }
-                foreach ($columns as $column => $value) {
-                    if ($column == 'UNWEIGHTED_GP' || $column == 'WEIGHTED_GP')
-                        continue;
-                    $go = true;
-                    $sql .= $column . '=\'' . str_replace("\'", "''", $value) . '\',';
-                }
-                $sql = substr($sql, 0, -1) . " WHERE ID='$id'";
-                if ($columns['CREDIT_EARNED']) {
-                    $cr_attemp_RET = DBGet(DBQuery('SELECT CREDIT_ATTEMPTED FROM student_report_card_grades WHERE id=\'' . $id . '\''));
-                    $cr_attemp = $cr_attemp_RET[1];
-
-                    $cr_attemp = $cr_attemp['CREDIT_ATTEMPTED'];
-
-                    if ($cr_attemp != $columns['CREDIT_EARNED']) {
-                        $f = 1;
-                    }
-                }
-                if ($columns ['CREDIT_ATTEMPTED']) {
-                    $cr_earn_RET = DBGet(DBQuery('SELECT CREDIT_EARNED FROM student_report_card_grades WHERE id=\'' . $id . '\''));
-                    $cr_earn = $cr_earn_RET[1];
-
-                    $cr_earn = $cr_earn['CREDIT_EARNED'];
-
-                    if (($cr_earn != $columns['CREDIT_ATTEMPTED'] || $columns['CREDIT_ATTEMPTED'] != 0) && $cr_earn != '' && $cr_earn != 0) {
-                        $f = 1;
-                    }
-                }
-                if ($columns['CREDIT_EARNED'] == $columns ['CREDIT_ATTEMPTED'] || $columns['CREDIT_EARNED'] == 0)
-                    $f = 0;
-                if ($go && $_REQUEST['S1'] == 'Save' && $f == 0)
-                    DBQuery($sql);
-                unset($GPA_CAL_selected);
+                DBQueryPrepared(
+                    'UPDATE student_gpa_calculated
+                    SET grade_level_short = ?
+                    WHERE marking_period_id = ?
+                    AND student_id = ?',
+                    'sii',
+                    [$gradeLevel, $mp_id, $student_id]
+                );
             }
-            else {
-                $sql = 'INSERT INTO student_report_card_grades ';
-                $fields = 'SCHOOL_ID, SYEAR, STUDENT_ID, MARKING_PERIOD_ID, ';
-                $values = UserSchool() . ', ' . UserSyear() . ', ' . $student_id . ', ' . $mp_id . ', ';
 
-                $go = false;
+            $result = DBQueryPrepared(
+                'SELECT 1 FROM history_school
+                WHERE student_id = ?
+                AND marking_period_id = ?',
+                'ii',
+                [$student_id, $mp_id]
+            );
 
-                if ($columns['WEIGHTED_GP'] == 'Y' && $tab_id == 'grades') {
-                    $fields .= 'WEIGHTED_GP,';
-                    if ($columns['UNWEIGHTED_GP'] == "") {
-                        $values .='NULL' . ',';
-                    } else {
-                        $values .=$columns['UNWEIGHTED_GP'] . ',';
-                    }
-                } elseif ($tab_id == 'grades') {
-                    $fields .= 'UNWEIGHTED_GP,';
-                    if ($columns['UNWEIGHTED_GP'] == "") {
-                        $values .='NULL' . ',';
-                    } else {
-                        $values .=$columns['UNWEIGHTED_GP'] . ',';
-                    }
+            $exists = $result->num_rows > 0;
+            $result->free();
+
+            if ($exists && $schoolName !== '') {
+
+                DBQueryPrepared(
+                    'UPDATE history_school
+                    SET school_name = ?
+                    WHERE marking_period_id = ?
+                    AND student_id = ?',
+                    'sii',
+                    [$schoolName, $mp_id, $student_id]
+                );
+
+            } elseif (!$exists) {
+
+                DBQueryPrepared(
+                    'INSERT INTO history_school
+                    (student_id, marking_period_id, school_name)
+                    VALUES (?, ?, ?)',
+                    'iis',
+                    [
+                        $student_id,
+                        $mp_id,
+                        $schoolName === '' ? null : $schoolName
+                    ]
+                );
+            }
+        }
+        $submittedRows = $_POST['values'] ?? [];
+
+        if (!is_array($submittedRows)) {
+            http_response_code(400);
+            exit('Invalid grade data.');
+        }
+
+        $allowedColumns = [
+            'COURSE_CODE',
+            'COURSE_TITLE',
+            'GRADE_PERCENT',
+            'GRADE_LETTER',
+            'UNWEIGHTED_GP',
+            'WEIGHTED_GP',
+            'GP_SCALE',
+            'GPA_CAL',
+            'CREDIT_ATTEMPTED',
+            'CREDIT_EARNED'
+        ];
+
+        $gradeQueries = [];
+
+        foreach ($submittedRows as $id => $columns) {
+
+            if (!$mp_id || !is_array($columns)) {
+                http_response_code(400);
+                exit('Invalid grade record.');
+            }
+
+            foreach ($columns as $column => $value) {
+                if (
+                    !in_array($column, $allowedColumns, true) ||
+                    !is_scalar($value)
+                ) {
+                    http_response_code(400);
+                    exit('Invalid grade field.');
                 }
+            }
+
+            $isNew = ($id === 'new');
+            $currentRecord = [];
+            $changes = [];
+
+            if (!$isNew) {
+
+                $recordId = filter_var(
+                    $id,
+                    FILTER_VALIDATE_INT,
+                    ['options' => ['min_range' => 1]]
+                );
+
+                if ($recordId === false) {
+                    http_response_code(400);
+                    exit('Invalid grade record ID.');
+                }
+
+                $result = DBQueryPrepared(
+                    'SELECT
+                        COALESCE(UNWEIGHTED_GP, WEIGHTED_GP) AS GP,
+                        CREDIT_ATTEMPTED,
+                        CREDIT_EARNED
+                    FROM student_report_card_grades
+                    WHERE ID = ?
+                    AND STUDENT_ID = ?
+                    AND SCHOOL_ID = ?
+                    AND MARKING_PERIOD_ID = ?
+                    AND COURSE_PERIOD_ID IS NULL',
+                    'iiii',
+                    [$recordId, $student_id, $school_id, $mp_id]
+                );
+
+                $currentRecord = $result->fetch_assoc();
+                $result->free();
+
+                if (!$currentRecord) {
+                    http_response_code(403);
+                    exit('Access denied to the grade record.');
+                }
+            }
 
                 foreach ($columns as $column => $value) {
-                    if ($column == 'UNWEIGHTED_GP' || $column == 'WEIGHTED_GP')
+
+                if (in_array(
+                    $column,
+                    ['UNWEIGHTED_GP', 'WEIGHTED_GP', 'GPA_CAL'],
+                    true
+                )) {
                         continue;
-
-                    if (trim($value)) {
-
-                        $fields .= $column . ',';
-                        $values .= '\'' . str_replace("\'", "''", $value) . '\',';
-                        $go = true;
-                    }
                 }
-                if (($columns['CREDIT_ATTEMPTED'] != $columns['CREDIT_EARNED'] && $columns['CREDIT_EARNED'] != 0) && $columns['CREDIT_EARNED'] != '')
-                    $f = 1;
-                $sql .= '(' . substr($fields, 0, -1) . ') values(' . substr($values, 0, -1) . ')';
 
-                if ($go && $mp_id && $student_id && $f == 0)
-                    DBQuery($sql);
+                if ($isNew && trim((string)$value) === '') {
+                    continue;
+                }
+
+                $changes[$column] = $value === '' ? null : $value;
             }
-            if ($f == 1) {
-                echo '<div id="divErr"><div class="alert bg-danger alert-styled-left">'._creditEarnedCanBeOnlyEqualToCreditAttemptedOrEqualTo_0.'.</div></div>';
+
+            if (
+                $isNew &&
+                empty($changes) &&
+                ($columns['UNWEIGHTED_GP'] ?? '') === ''
+            ) {
+                continue;
+            }
+
+            $attempted = array_key_exists('CREDIT_ATTEMPTED', $changes)
+                ? $changes['CREDIT_ATTEMPTED']
+                : ($currentRecord['CREDIT_ATTEMPTED'] ?? null);
+
+            $earned = array_key_exists('CREDIT_EARNED', $changes)
+                ? $changes['CREDIT_EARNED']
+                : ($currentRecord['CREDIT_EARNED'] ?? null);
+
+            if (
+                ($attempted !== null && !is_numeric($attempted)) ||
+                ($earned !== null && !is_numeric($earned))
+            ) {
+                http_response_code(400);
+                exit('Invalid credit value.');
+            }
+
+            if (
+                $earned !== null &&
+                (float)$earned != 0 &&
+                ($attempted === null || (float)$earned != (float)$attempted)
+            ) {
+                echo '<div class="alert bg-danger">'
+                    . _creditEarnedCanBeOnlyEqualToCreditAttemptedOrEqualTo_0
+                    . '.</div>';
+
+                $gradeQueries = [];
                 break;
             }
+
+            if ($tab_id === 'grades') {
+
+                $gp = $columns['UNWEIGHTED_GP']
+                    ?? ($currentRecord['GP'] ?? null);
+
+                if ($gp === '') {
+                    $gp = $currentRecord['GP'] ?? null;
+                }
+
+                if (($columns['WEIGHTED_GP'] ?? '') === 'Y') {
+                    $changes['WEIGHTED_GP'] = $gp;
+                    $changes['UNWEIGHTED_GP'] = null;
+                    } else {
+                    $changes['UNWEIGHTED_GP'] = $gp;
+                    $changes['WEIGHTED_GP'] = null;
+                    }
+
+                $changes['GPA_CAL'] =
+                    ($columns['GPA_CAL'] ?? '') === 'Y' ? 'Y' : null;
+                }
+
+            if (empty($changes)) {
+                        continue;
+            }
+
+            if (!$isNew) {
+
+                if (($_POST['S1'] ?? '') !== 'Save') {
+                    continue;
+                }
+
+                $assignments = [];
+
+                foreach (array_keys($changes) as $column) {
+                    $assignments[] = '`' . $column . '` = ?';
+                }
+
+                $sql = 'UPDATE student_report_card_grades SET '
+                    . implode(', ', $assignments)
+                    . ' WHERE ID = ?
+                        AND STUDENT_ID = ?
+                        AND SCHOOL_ID = ?
+                        AND MARKING_PERIOD_ID = ?
+                        AND COURSE_PERIOD_ID IS NULL';
+
+                $types = str_repeat('s', count($changes)) . 'iiii';
+
+                $params = array_merge(
+                    array_values($changes),
+                    [$recordId, $student_id, $school_id, $mp_id]
+                );
+
+            } else {
+
+                $fields = array_merge(
+                    ['SCHOOL_ID', 'SYEAR', 'STUDENT_ID', 'MARKING_PERIOD_ID'],
+                    array_keys($changes)
+                );
+
+                $params = array_merge(
+                    [$school_id, UserSyear(), $student_id, $mp_id],
+                    array_values($changes)
+                );
+
+                $types = 'iiii' . str_repeat('s', count($changes));
+
+                $sql = 'INSERT INTO student_report_card_grades ('
+                    . implode(', ', $fields)
+                    . ') VALUES ('
+                    . implode(', ', array_fill(0, count($params), '?'))
+                    . ')';
+            }
+
+            $gradeQueries[] = [$sql, $types, $params];
         }
 
+        foreach ($gradeQueries as [$sql, $types, $params]) {
+            DBQueryPrepared($sql, $types, $params);
+        }
 
         unset($_REQUEST['modfunc']);
 
@@ -230,17 +615,29 @@ if (UserStudentID()) {
         if ($stu_stat[1]['COUNT'] == 0)
             DBQuery('INSERT INTO student_gpa_calculated (student_id,marking_period_id) VALUES(\'' . $stu_val['STUDENT_ID'] . '\',\'' . $stu_val['MARKING_PERIOD_ID'] . '\')');
 
-        DBQuery('UPDATE student_gpa_calculated g
+        DBQueryPrepared(
+            'UPDATE student_gpa_calculated g
             INNER JOIN (
         	SELECT s.student_id,
-        		SUM(s.weighted_gp/sc.reporting_gp_scale)/COUNT(*) AS cum_weighted_factor,
-        		SUM(s.unweighted_gp/s.gp_scale)/COUNT(*) AS cum_unweighted_factor
+                    SUM(s.weighted_gp/sc.reporting_gp_scale)/COUNT(*)
+                        AS cum_weighted_factor,
+                    SUM(s.unweighted_gp/s.gp_scale)/COUNT(*)
+                        AS cum_unweighted_factor
         	FROM student_report_card_grades s
-        	INNER JOIN schools sc ON sc.id=s.school_id
-        	WHERE s.marking_period_id=\'' . $stu_val['MARKING_PERIOD_ID'] . '\' AND s.course_period_id IS NULL AND s.gpa_cal=\'Y\' AND 
-        	s.student_id=\'' . $stu_val['STUDENT_ID'] . '\') gg ON gg.student_id=g.student_id
-            SET g.cum_unweighted_factor=gg.cum_unweighted_factor
-            WHERE g.student_id=\'' . $stu_val['STUDENT_ID'] . '\'');
+                INNER JOIN schools sc ON sc.id = s.school_id
+                WHERE s.marking_period_id = ?
+                AND s.course_period_id IS NULL
+                AND s.gpa_cal = "Y"
+                AND s.student_id = ?
+                AND s.school_id = ?
+                GROUP BY s.student_id
+            ) gg ON gg.student_id = g.student_id
+            SET g.cum_unweighted_factor = gg.cum_unweighted_factor
+            WHERE g.student_id = ?
+            AND g.marking_period_id = ?',
+            'iiiii',
+            [$mp_id, $student_id, $school_id, $student_id, $mp_id]
+        );
 
         $stu_gpa_cal = DBGet(DBQuery('SELECT COUNT(*) AS COUNT FROM student_gpa_calculated WHERE marking_period_id=\'' . $stu_val['MARKING_PERIOD_ID'] . '\' AND student_id=\'' . $stu_val['STUDENT_ID'] . '\''));
 
@@ -248,22 +645,102 @@ if (UserStudentID()) {
             $forceGradeLevel = '';
 
             if (isset($_REQUEST['mp_id']) && $_REQUEST['mp_id'] != '' && isset($_REQUEST['SMS_GRADE_LEVEL']) && $_REQUEST['SMS_GRADE_LEVEL'] != '') {
-                $checkMPType = DBGet(DBQuery('SELECT mp_source FROM marking_periods WHERE marking_period_id = ' . $_REQUEST['mp_id']));
+                $checkMPType = DBGet(DBQueryPrepared(
+                    'SELECT mp_source FROM marking_periods
+                    WHERE marking_period_id = ?
+                    AND SCHOOL_ID = ?',
+                    'ii',
+                    [$requestedMpId, $school_id]
+                ));
 
                 if ($checkMPType[1]['MP_SOURCE'] == 'History')
-                    $forceGradeLevel = $_REQUEST['SMS_GRADE_LEVEL'];
+                    $forceGradeLevel = $gradeLevel;
             }
 
-            DBQuery('UPDATE student_gpa_calculated SET gpa=\'' . $res[1]['GPA'] . '\', weighted_gpa=\'' . $res[1]['WEIGHTED_GPA'] . '\',unweighted_gpa=\'' . $res[1]['UNWEIGHTED_GPA'] . '\'' . ($forceGradeLevel != '' ? ',grade_level_short=\'' . $forceGradeLevel . '\'' : '') . ' WHERE marking_period_id=\'' . $stu_val['MARKING_PERIOD_ID'] . '\' AND student_id=\'' . $stu_val['STUDENT_ID'] . '\'');
+            DBQueryPrepared(
+                'UPDATE student_gpa_calculated
+                SET gpa = ?,
+                    weighted_gpa = ?,
+                    unweighted_gpa = ?,
+                    grade_level_short = COALESCE(?, grade_level_short)
+                WHERE marking_period_id = ?
+                AND student_id = ?',
+                'ssssii',
+                [
+                    $res[1]['GPA'] ?? null,
+                    $res[1]['WEIGHTED_GPA'] ?? null,
+                    $res[1]['UNWEIGHTED_GPA'] ?? null,
+                    $forceGradeLevel === '' ? null : $forceGradeLevel,
+                    $mp_id,
+                    $student_id
+                ]
+            );
         } else
             DBQuery('INSERT INTO student_gpa_calculated(student_id,marking_period_id,mp,gpa,weighted_gpa,unweighted_gpa,grade_level_short) VALUES(\'' . $stu_val['STUDENT_ID'] . '\',\'' . $stu_val['MARKING_PERIOD_ID'] . '\',\'' . $stu_val['MARKING_PERIOD_ID'] . '\',\'' . $res[1]['GPA'] . '\',\'' . $res[1]['WEIGHTED_GPA'] . '\',\'' . $res[1]['unweighted_gpa'] . '\',\'' . $res[1]['GRADE_LEVEL_SHORT'] . '\')');
 
 
         unset($stu_val);
     }
-    if ($_REQUEST['modfunc'] == 'remove') {
-        if (DeletePromptX(_studentGrade)) {
-            DBQuery('DELETE FROM student_report_card_grades WHERE ID=\'' . $_REQUEST['id'] . '\'');
+    if (($_REQUEST['modfunc'] ?? '') === 'remove') {
+
+        $recordId = filter_var(
+            $_REQUEST['id'] ?? null,
+            FILTER_VALIDATE_INT,
+            ['options' => ['min_range' => 1]]
+        );
+
+        if ($recordId === false || !$mp_id) {
+            http_response_code(400);
+            exit('Invalid grade record.');
+        }
+
+        $result = DBQueryPrepared(
+            'SELECT 1 FROM student_report_card_grades
+            WHERE ID = ?
+            AND STUDENT_ID = ?
+            AND SCHOOL_ID = ?
+            AND MARKING_PERIOD_ID = ?
+            AND COURSE_PERIOD_ID IS NULL',
+            'iiii',
+            [$recordId, $student_id, $school_id, $mp_id]
+        );
+
+        $authorized = $result->num_rows > 0;
+        $result->free();
+
+        if (!$authorized) {
+            http_response_code(403);
+            exit('Access denied to the grade record.');
+        }
+
+        if (DeletePromptX(
+            _studentGrade,
+            'delete',
+            'historical_report_card_csrf_token',
+            $historicalCsrfToken
+        )) {
+
+            $requireHistoricalCsrf();
+
+
+            if (
+                ($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' ||
+                empty($_POST['delete_ok'])
+            ) {
+                http_response_code(405);
+                exit('Method not allowed.');
+            }
+
+            DBQueryPrepared(
+                'DELETE FROM student_report_card_grades
+                WHERE ID = ?
+                AND STUDENT_ID = ?
+                AND SCHOOL_ID = ?
+                AND MARKING_PERIOD_ID = ?
+                AND COURSE_PERIOD_ID IS NULL',
+                'iiii',
+                [$recordId, $student_id, $school_id, $mp_id]
+            );
         }
     }
     if (!$_REQUEST['modfunc']) {
@@ -338,6 +815,9 @@ if (UserStudentID()) {
 
         echo '<div class="panel">';
         echo "<FORM action=Modules.php?modname=" . strip_tags(trim($_REQUEST[modname])) . "&modfunc=update&tab_id=" . strip_tags(trim($_REQUEST['tab_id'])) . "&mp_id=$mp_id method=POST>";
+        echo '<input type="hidden" name="historical_report_card_csrf_token" value="'
+            . htmlspecialchars($historicalCsrfToken, ENT_QUOTES, 'UTF-8')
+            . '">';
 
         $sms_grade_level = TextInput($gmp[$mp_id]['grade_level'], "SMS_GRADE_LEVEL", "", 'size=25  class=form-control', false);
 
