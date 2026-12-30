@@ -969,8 +969,20 @@ if ($_REQUEST['modname'] || $_GET['modname']) {
     ##### REMOVE FILES FROM ROOT - END #####
 
 
-    if (optional_param('modname', '', PARAM_NOTAGS) == 'users/TeacherPrograms.php?include=attendance/TakeAttendance.php')
+    // Restrict the missing attendance exception to its intended program.
+    if (
+        $modname === 'users/TeacherPrograms.php' &&
+        ($_REQUEST['include'] ?? '') === 'attendance/TakeAttendance.php' &&
+        (
+            User('PROFILE') === 'admin' ||
+            (
+                User('PROFILE') === 'teacher' &&
+                !empty($_SESSION['take_mssn_attn'])
+            )
+        )
+    ) {
         $allowed = true;
+    }
     if (optional_param('modname', '', PARAM_NOTAGS) == 'ParentLookup.php')
         $allowed = true;
     if (optional_param('modname', '', PARAM_NOTAGS) == 'schoolsetup/UploadLogo.php' && User('PROFILE') == 'admin')
@@ -987,11 +999,36 @@ if ($_REQUEST['modname'] || $_GET['modname']) {
         $allowed = true;
     if (optional_param('modname', '', PARAM_NOTAGS) == 'scheduling/Schedule.php?modfunc=cp_insert')
         $allowed = true;
-    if (substr(optional_param('modname', '', PARAM_NOTAGS), 0, 14) == 'miscellaneous/' || substr(optional_param('modname', '', PARAM_NOTAGS), 0, 7) == 'grades/')
+    // Grade modules must pass menu-based or explicit profile permission checks.
+    $isGradeModule = strpos($modname, 'grades/') === 0;
+
+    if (
+        $isGradeModule &&
+        !$allowed &&
+        function_exists('AllowUse') &&
+        AllowUse($modname)
+    ) {
         $allowed = true;
+    }
+
+    // Permit only confirmed standalone miscellaneous programs
+    // or programs explicitly authorized for the current profile.
+    if (
+        strpos($modname, 'miscellaneous/') === 0 &&
+        User('USERNAME') &&
+        (
+            in_array($modname, [
+                'miscellaneous/Portal.php',
+                'miscellaneous/ViewContact.php'
+            ], true) ||
+            (function_exists('AllowUse') && AllowUse($modname))
+        )
+    ) {
+        $allowed = true;
+    }
     if (optional_param('modname', '', PARAM_NOTAGS) == 'messaging/AddMember.php')
         $allowed = true;
-    if ($allowed || $_SESSION['take_mssn_attn']) {
+    if ($allowed) {
 
         if (Preferences('SEARCH') != 'Y' && substr(clean_param($modname, PARAM_NOTAGS), 0, 6) != 'users/')
             $_REQUEST['search_modfunc'] = 'list';

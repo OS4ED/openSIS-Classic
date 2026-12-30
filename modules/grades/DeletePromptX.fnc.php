@@ -26,30 +26,67 @@
 #
 #***************************************************************************************
 include('../../RedirectModulesInc.php');
-function DeletePromptX($title,$action='delete')
-{
+function DeletePromptX(
+    $title,
+    $action = 'delete',
+    $csrfName = null,
+    $csrfToken = null
+) {
 	$tmp_REQUEST = $_REQUEST;
+
 	unset($tmp_REQUEST['delete_ok']);
 	unset($tmp_REQUEST['delete_cancel']);
 
+    $csrfInput = '';
+
+    if (
+        is_string($csrfName) &&
+        $csrfName !== '' &&
+        is_string($csrfToken) &&
+        $csrfToken !== ''
+    ) {
+        unset($tmp_REQUEST[$csrfName]);
+
+        $csrfInput = '<input type="hidden" name="'
+            . htmlspecialchars($csrfName, ENT_QUOTES, 'UTF-8')
+            . '" value="'
+            . htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8')
+            . '">';
+    }
+
 	$PHP_tmp_SELF = PreparePHP_SELF($tmp_REQUEST);
 
-	if(!$_REQUEST['delete_ok'] && !$_REQUEST['delete_cancel'])
-	{
-		//PopTable('header',_confirm." ".(!substr(' ',' '.$action)?$action:''));
-		PopTable('header',_confirm." ".(trim($action)!=""?$action:''));
-		echo "<CENTER><h4>"._areYouSureYouWantTo." $action that $title?</h4><br><FORM action=$PHP_tmp_SELF METHOD=POST><INPUT type=submit name=delete_ok class=\"btn btn-danger\" value="._ok."> <INPUT type=submit class=\"btn btn-primary\" name=delete_cancel value="._cancel."></FORM></CENTER>";
+    if (
+        empty($_REQUEST['delete_ok']) &&
+        empty($_REQUEST['delete_cancel'])
+    ) {
+        PopTable('header', _confirm . " " . (trim($action) !== '' ? $action : ''));
+
+        echo "<CENTER><h4>" . _areYouSureYouWantTo
+            . " $action that $title?</h4><br>
+            <FORM action=$PHP_tmp_SELF METHOD=POST>"
+            . $csrfInput
+            . "<INPUT type=submit name=delete_ok class=\"btn btn-danger\" value="
+            . _ok
+            . "> <INPUT type=submit class=\"btn btn-primary\" name=delete_cancel value="
+            . _cancel
+            . "></FORM></CENTER>";
+
 		PopTable('footer');
+
 		return '';
 	}
-	if($_REQUEST['delete_ok'])
-	{
+
+    if (!empty($_REQUEST['delete_ok'])) {
 		unset($_REQUEST['delete_ok']);
 		unset($_REQUEST['modfunc']);
+
 		return true;
 	}
+
 	unset($_REQUEST['delete_cancel']);
 	unset($_REQUEST['modfunc']);
+
 	return false;
 }
 function UnableDeletePromptX($title)
