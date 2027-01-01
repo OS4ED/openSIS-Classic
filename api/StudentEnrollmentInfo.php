@@ -374,8 +374,14 @@ $api_secret= mysqli_real_escape_string($connection, optional_param('api_secret',
 $validate= DBGet(DBQuery('SELECT * FROM api_info WHERE API_KEY=\''.$api_key.'\' AND API_SECRET=\''.$api_secret.'\''));
 if(count($validate) > 0)
 {
-    $syear=mysqli_real_escape_string($connection,strtolower(optional_param('sch_year', '', PARAM_RAW)));
-    $all_sch_ids=DBGet(DBQuery('SELECT DISTINCT SCHOOL_ID AS SCHOOL_ID FROM school_years WHERE SYEAR = '.$syear));
+    // sch_year is a numeric school year. DBQuery() is a raw string executor with no bound
+    // parameters anywhere in the codebase, so cast sch_year to an integer at the point of use
+    // (the project's convention for numeric SQL parameters) and reject a missing/invalid year
+    // instead of querying with SYEAR = 0.
+    $syear = (int) optional_param('sch_year', 0, PARAM_INT);
+    $all_sch_ids = $syear > 0
+        ? DBGet(DBQuery('SELECT DISTINCT SCHOOL_ID AS SCHOOL_ID FROM school_years WHERE SYEAR = '.$syear))
+        : array();
 //    $all_sch_ids=DBGet(DBQuery('SELECT DISTINCT SCHOOL_ID AS SCHOOL_ID FROM school_years WHERE SCHOOL_ID=1 AND SYEAR = '.$syear));
     $data=array();
     
